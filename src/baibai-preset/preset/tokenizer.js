@@ -4,39 +4,44 @@ import { oai_settings, promptManager } from '@sillytavern/scripts/openai';
 import * as hostTokenizers from '@sillytavern/scripts/tokenizers';
 import { getStringHash } from '@sillytavern/scripts/utils';
 import { BAIBAOKU_TOKENIZER_BULK_COUNT_URL, OPENAI_TOKENIZER_BULK_AJAX_BATCH_DELAY_MS, OPENAI_TOKENIZER_BULK_BRIDGE_KEY, OPENAI_TOKENIZER_BULK_CACHE_LIMIT, OPENAI_TOKENIZER_BULK_CIRCUIT_BREAKER_MS, OPENAI_TOKENIZER_BULK_FAILURE_THRESHOLD, OPENAI_TOKENIZER_BULK_PREPARE_CHUNK_SIZE, OPENAI_TOKENIZER_BULK_PREPARE_MAX_MESSAGES, PRESET_CONTEXT_INJECTION_PROMPT_IDS, PRESET_CONTEXT_TOKEN_REFRESH_SELF_SUPPRESS_MS, PRESET_PROMPT_MANAGER_LIST_SELECTOR, PROMPT_MANAGER_TOKEN_REFRESH_BUSY_DELAY_MS, PROMPT_MANAGER_TOKEN_REFRESH_DEFAULT_DELAY_MS, PROMPT_MANAGER_TOKEN_REFRESH_FAST_DELAY_MS, PROMPT_MANAGER_TOKEN_REFRESH_QUEUE_KEY } from './constants.js';
+import { createPresetTokenTextEvaluator, evaluatePresetTokenFields } from './token-text.js';
 import { updatePromptTokenCell } from './saveToggle.js';
 import { LOG_PREFIX, extensionState, settings } from './state.js';
 import { arePromptManagerTokenCountsCurrent, calculatePresetEffectivePromptTokenTotal, getPresetContextTokenRefreshState, getPresetEffectiveTokenCountSignature, getPromptTokenWarning, hasPromptManagerTokenContext, isPromptManagerReadyForFastPresetSwitch, refreshPromptManagerTokensForMissingContext, renderPromptManagerListWithoutTokenStats, updatePresetEffectiveTokenHeaderDisplay, waitForNextPaint } from './switchFast.js';
 import { isPresetGenerationActive } from './util.js';
-import { getPresetVuePromptListManagerState, isPresetVuePromptListDragging, isPresetVuePromptListManagerActive, syncPresetVuePromptListManagerState } from './vueList.js';
+import { getPresetPromptGroupPoweredOffPromptIds, getPresetVuePromptListManagerState, isPresetVuePromptListDragging, isPresetVuePromptListManagerActive, syncPresetVuePromptListManagerState } from './vueList.js';
 import { getPresetVuePromptItemsFromModel, handlePresetVuePromptRangeSelectionClick } from './vueModel.js';
 
 // Preset-only counts must stay separate from the native preview and its context counts.
 export async function refreshPresetTokenCounts(model) {
-    const serviceSettings = promptManager.serviceSettings;
-    const order = promptManager.getPromptOrderForCharacter(promptManager.activeCharacter) ?? [];
-    const prompts = new Map((serviceSettings.prompts ?? []).filter(Boolean).map(prompt => [prompt.identifier, prompt]));
-    const entries = [];
-    const counts = Object.create(null);
-    for (const entry of order) {
-        const identifier = entry?.identifier;
-        const prompt = prompts.get(identifier);
-        if (!prompt || PRESET_CONTEXT_INJECTION_PROMPT_IDS.has(identifier)) continue;
-        counts[identifier] = 0;
-        const content = typeof prompt.content === 'string' ? prompt.content : '';
-        const fields = prompt.fields && typeof prompt.fields === 'object' && !Array.isArray(prompt.fields)
-            ? prompt.fields : null;
-        if (prompt.marker || (!content && !fields)) continue;
-        entries.push([identifier, { ...fields, role: prompt.role || 'system', content }]);
-    }
-
-    entries.sort(([left], [right]) => left.localeCompare(right));
-    const signature = JSON.stringify([hostTokenizers.getTokenizerModel(serviceSettings), Object.keys(counts).sort(), entries]);
-    if (model.presetTokens?.signature === signature && model.presetTokens.status !== 'error') return;
-
-    model.presetTokens = { signature, status: 'pending', counts: null };
-    const request = model.presetTokens;
+    let request;
     try {
+        const serviceSettings = promptManager.serviceSettings;
+        const order = promptManager.getPromptOrderForCharacter(promptManager.activeCharacter) ?? [];
+        const prompts = new Map((serviceSettings.prompts ?? []).filter(Boolean).map(prompt => [prompt.identifier, prompt]));
+        const entries = [];
+        const counts = Object.create(null);
+        const poweredOff = getPresetPromptGroupPoweredOffPromptIds();
+        const evaluate = createPresetTokenTextEvaluator();
+        for (const entry of order) {
+            const identifier = entry?.identifier;
+            const prompt = prompts.get(identifier);
+            if (!prompt || PRESET_CONTEXT_INJECTION_PROMPT_IDS.has(identifier)) continue;
+            counts[identifier] = 0;
+            if (!entry.enabled || poweredOff.has(identifier) || prompt.marker) continue;
+            const content = typeof prompt.content === 'string' ? evaluate(prompt.content) : '';
+            const fields = prompt.fields && typeof prompt.fields === 'object' && !Array.isArray(prompt.fields)
+                ? evaluatePresetTokenFields(prompt.fields, evaluate) : null;
+            if (!content.trim() && (!fields || !Object.keys(fields).length)) continue;
+            entries.push([identifier, { ...fields, role: prompt.role || 'system', content }]);
+        }
+
+        entries.sort(([left], [right]) => left.localeCompare(right));
+        const signature = JSON.stringify([hostTokenizers.getTokenizerModel(serviceSettings), Object.keys(counts).sort(), entries]);
+        if (model.presetTokens?.signature === signature && model.presetTokens.status !== 'error') return;
+
+        model.presetTokens = { signature, status: 'pending', counts: null };
+        request = model.presetTokens;
         const messages = entries.map(([, message]) => message);
         const tokenHandler = promptManager.tokenHandler;
         let results = [];
@@ -55,9 +60,9 @@ export async function refreshPresetTokenCounts(model) {
         });
         model.presetTokens = { signature, status: 'ready', counts };
     } catch (error) {
-        if (model.presetTokens !== request || getPresetVuePromptListManagerState().state !== model) return;
+        if (getPresetVuePromptListManagerState().state !== model || (request && model.presetTokens !== request)) return;
         console.debug(LOG_PREFIX + ' Failed to count preset tokens', error);
-        model.presetTokens = { signature, status: 'error', counts: null };
+        model.presetTokens = { signature: request?.signature ?? '', status: 'error', counts: null };
     }
 }
 

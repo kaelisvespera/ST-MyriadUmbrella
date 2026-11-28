@@ -6,7 +6,7 @@ import { getPresetPromptGroupState, normalizePresetPromptGroupState, savePresetP
 import { removeUnusedPresetPromptGroups } from './pendingChanges.js';
 import { closePresetVuePromptSearch, isPresetVuePromptSearchFiltering, isPresetVuePromptSearchOpen, togglePresetVuePromptSearchGroupCollapsed } from './search.js';
 import { updatePresetEffectiveTokenHeaderDisplay } from './switchFast.js';
-import { clearPresetVuePromptGroupBodyUnmountTimer, getPresetVuePromptListManagerState, runPresetVuePromptBodyHeightTransition, schedulePresetVuePromptGroupBodyUnmount, setPresetVuePromptGroupBodyMounted, syncPresetVuePromptListManagerState } from './vueList.js';
+import { clearPresetVuePromptGroupBodyUnmountTimer, getPresetVuePromptListManagerState, runPresetVuePromptBodyHeightTransition, schedulePresetVuePromptGroupBodyUnmount, schedulePresetVuePromptListManagerSync, setPresetVuePromptGroupBodyMounted, syncPresetVuePromptListManagerState } from './vueList.js';
 
 async function startPresetVuePromptGroupRangeSelection(model, { startId = null } = {}) {
     const promptIds = getPresetVuePromptFlatIds(model);
@@ -392,6 +392,7 @@ function togglePresetVuePromptGroupEnabled(groupId) {
     }
 
     updatePresetEffectiveTokenHeaderDisplay();
+    schedulePresetVuePromptListManagerSync(0);
     savePresetPromptGroupSettings();
     refreshPromptManagerTokensDebounced();
 }

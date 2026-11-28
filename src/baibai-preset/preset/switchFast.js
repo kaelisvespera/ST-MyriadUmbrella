@@ -886,7 +886,7 @@ function getPresetEffectiveTokenGroupContext() {
 function isPresetPromptIncludedInEffectiveTokenTotal(prompt, orderEntry, groupContext = null) {
     const promptId = prompt?.identifier;
 
-    if (!promptId || orderEntry?.enabled === false || PRESET_CONTEXT_INJECTION_PROMPT_IDS.has(promptId)) {
+    if (!promptId || !orderEntry?.enabled || PRESET_CONTEXT_INJECTION_PROMPT_IDS.has(promptId)) {
         return false;
     }
 

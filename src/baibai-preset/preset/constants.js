@@ -199,7 +199,7 @@ const PRESET_CONTEXT_INJECTION_PROMPT_IDS = new Set([
 ]);
 const PRESET_EFFECTIVE_TOKEN_HEADER_CLASS = 'bai-bai-preset-effective-token-header';
 const PRESET_EFFECTIVE_TOKEN_HEADER_PENDING_TEXT = '预设总Token: 计算中';
-const PRESET_EFFECTIVE_TOKEN_HEADER_TITLE = '按已启用的预设原文估算 Token（宏未展开，不含聊天记录、世界书和角色信息）';
+const PRESET_EFFECTIVE_TOKEN_HEADER_TITLE = '按已启用的预设条目估算 Token（含变量输出，排除关闭的条目和暂停的分组）';
 
 const PRESET_BACKUP_PREVIEW_PAGE_SIZE = 5;
 const PRESET_BACKUP_PREVIEW_NOTE_MAX_LENGTH = 500;

@@ -74,6 +74,7 @@ function handlePresetPromptToggleClick(event) {
         markPresetVuePromptListSyncSignatureCurrent();
     }
     updatePresetEffectiveTokenHeaderDisplay();
+    schedulePresetVuePromptListManagerSync(0);
     markPresetPromptServiceSettingsSavePending();
     markOpenAiPresetSavePending();
 
