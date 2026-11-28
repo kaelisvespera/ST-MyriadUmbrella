@@ -1,3 +1,4 @@
+import { getStringHash } from '@sillytavern/scripts/utils';
 import * as hostVariables from '@sillytavern/scripts/variables';
 import { getHost } from '../../host.js';
 
@@ -34,7 +35,14 @@ function createMacroEvaluator() {
                 .replace(/{{\/\/[\s\S]*?}}/g, '')
                 .replace(/{{newline}}/gi, '\n')
                 .replace(trimMacro, '')
-                .replace(/{{noop}}/gi, '');
+                .replace(/{{noop}}/gi, '')
+                .replace(/{{random\s?::?([^}]+)}}/gi, (_, list, offset) => {
+                    const choices = list.includes('::')
+                        ? list.split('::')
+                        : list.replace(/\\,/g, '##�COMMA�##').split(',')
+                            .map(choice => choice.trim().replaceAll('##�COMMA�##', ','));
+                    return choices[getStringHash(list, offset) % choices.length];
+                });
         };
     }
 
@@ -62,6 +70,13 @@ function createMacroEvaluator() {
                     return definition.handler({ unnamedArgs: call.args, flags: call.flags, resolve: evaluateDocument, trimContent });
                 }
                 const primaryName = definition.aliasOf ?? name;
+                if (primaryName === 'random') {
+                    // The native pick handler uses the same candidate parsing with a stable sample.
+                    const pick = registry.getMacro('pick');
+                    return pick && !pick.source?.isExtension
+                        ? registry.executeMacro({ ...call, name: 'pick' }, { defOverride: pick })
+                        : literal;
+                }
                 if (variableMacros.has(primaryName) || nameAndWhitespaceMacros.has(primaryName)) {
                     return registry.executeMacro(call, { defOverride: definition });
                 }
