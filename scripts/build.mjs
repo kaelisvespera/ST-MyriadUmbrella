@@ -15,6 +15,7 @@ const common = {
     externalsType: 'import',
     externals: [({ request }, callback) => {
         if (request === '/script.js' || request?.startsWith('/scripts/')) callback(null, request);
+        else if (request === '@sillytavern/lib') callback(null, '/lib.js');
         else if (request === '@sillytavern/script') callback(null, '/script.js');
         else if (request?.startsWith('@sillytavern/scripts/')) callback(null, request.replace('@sillytavern', '') + '.js');
         else callback();

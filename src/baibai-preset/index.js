@@ -13,6 +13,8 @@ const hostEvents = [
     event_types.CHATCOMPLETION_MODEL_CHANGED,
     event_types.CHATCOMPLETION_SOURCE_CHANGED,
     event_types.CHAT_CHANGED,
+    event_types.GENERATION_ENDED,
+    event_types.WORLDINFO_SETTINGS_UPDATED,
     event_types.PERSONA_CHANGED,
     event_types.SETTINGS_UPDATED,
 ].filter(Boolean);
