@@ -866,12 +866,13 @@ function mainLogic() {
     if (!root) return () => {};
     function injectButton(row) {
         if (row.querySelector('.th-content-counter-btn')) return;
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'th-content-counter-btn st-tools-word-count menu_button fa-solid fa-chart-column';
+        const button = document.createElement('div');
+        button.className = 'mes_button th-content-counter-btn st-tools-word-count fa-solid fa-chart-simple';
+        button.setAttribute('role', 'button');
+        button.tabIndex = 0;
         button.title = '统计字数';
         button.setAttribute('aria-label', button.title);
-        button.style.cssText = 'border:0;background:none;color:var(--SmartThemeBodyColor);margin:0';
+
         const actions = row.querySelector('.mes_buttons, .mes-buttons, .mes_footer');
         if (actions) actions.append(button);
         else row.querySelector('.mes_text')?.after(button);
@@ -883,6 +884,13 @@ function mainLogic() {
         const row = button.closest('.mes[mesid]');
         const index = Number(row?.getAttribute('mesid'));
         if (Number.isInteger(index) && index >= 0) void handleCountClick(index);
+    };
+
+    const onKeydown = event => {
+        if (event.repeat || (event.key !== 'Enter' && event.key !== ' ')
+            || !event.target.matches?.('.st-tools-word-count')) return;
+        event.preventDefault();
+        onClick(event);
     };
 
     function truncateText(text, maxLen = 100) {
@@ -1141,10 +1149,12 @@ function mainLogic() {
     });
     observer.observe(root, { childList: true, subtree: true });
     root.addEventListener('click', onClick);
+    root.addEventListener('keydown', onKeydown);
     scan();
     return () => {
         observer.disconnect();
         root.removeEventListener('click', onClick);
+        root.removeEventListener('keydown', onKeydown);
         root.querySelectorAll('.st-tools-word-count').forEach(button => button.remove());
     };
 }
