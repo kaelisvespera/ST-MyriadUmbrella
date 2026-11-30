@@ -11,6 +11,7 @@ export function mountToolbox(root, { apply, manageDock, addDock, revealDock }) {
           <label class="tool-control"><span>生成完成后定位新消息</span><input type="checkbox" data-setting="locateReply"></label>
           <label class="tool-control"><span>发送旁重 roll<small>单击重生成 · 双击重 roll · 长按回填</small></span><input type="checkbox" data-setting="sendReroll" aria-label="发送旁重 roll"></label>
           <label class="tool-control"><span>正文局部编辑</span><input type="checkbox" data-setting="editor"></label>
+          <label class="tool-control"><span>整楼编辑<small>长按正文 5 秒 · 光标定位到按住处</small></span><input type="checkbox" data-setting="floorEditor"></label>
           <label class="tool-control"><span>折叠区块底部收起</span><input type="checkbox" data-setting="detailsCollapse"></label>
         </div>
       </section>

@@ -90,6 +90,13 @@ function collectAppearance(element, control, compatibility) {
             .bbi-root[data-theme] > .bbi-orb > .bbi-orb-icon{${iconBox}}
             .bbi-root[data-theme] > .bbi-orb > .bbi-orb-img{${iconBox}object-fit:contain!important}
         `;
+    } else if (compatibility?.elementId === 'ccv22-trigger') {
+        root = element.ownerDocument.head;
+        rules = `
+            #ccv22-trigger{${frame}${center}pointer-events:none!important}
+            #ccv22-trigger .ccv22-trigger-core{${iconBox}}
+            #ccv22-trigger .ccv22-trigger-core svg{${iconBox}}
+        `;
     } else if (compatibility?.elementId === 'rlog-badge-host') {
         root = element.shadowRoot;
         rules = `

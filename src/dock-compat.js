@@ -3,7 +3,13 @@ import { getHost } from './host.js';
 export const NATIVE_DOCK_EVENT = Symbol('dock native drag');
 export const REQUEST_BADGE = '#rlog-badge-host.rlog-badge-host.rlog-floating-button[script_id="recent-request-log-badge"][role="button"]';
 
+const chatCleaner = {
+    selector: '#ccv22-trigger[aria-label="打开聊天清理器"]', elementId: 'ccv22-trigger',
+    nativeDrop: true, originalStyles: ['left', 'top', 'right', 'bottom', 'transform'],
+};
+
 const targets = [
+    chatCleaner,
     { selector: REQUEST_BADGE, elementId: 'rlog-badge-host', nativeDrop: true, originalStyles: ['left', 'top', 'display'] },
     { selector: '#lachesis-ball-host .lx-ball', container: '#lachesis-ball-host', script: '拉刻西斯悬浮球', button: '拉刻西斯', coordinates: true },
     { selector: '#lx-player-host .lx-deck-launcher', container: '#lx-player-host', script: '拉刻西斯播放器', button: '播放器' },
@@ -21,7 +27,30 @@ export function dockCompatibility(element) {
     return targets.find(target => element.matches(target.selector));
 }
 
+// v6.0 uses mouse/touch drag-end, not a click event, to toggle the panel.
+function nativeMouse(element, point = null) {
+    const view = element.ownerDocument.defaultView;
+    const rect = element.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const send = (type, clientX, clientY) => {
+        const event = new view.MouseEvent(type, {
+            bubbles: true, composed: true, cancelable: true, view, button: 0,
+            buttons: type === 'mouseup' ? 0 : 1, clientX, clientY,
+        });
+        event[NATIVE_DOCK_EVENT] = true;
+        element.dispatchEvent(event);
+    };
+    send('mousedown', x, y);
+    if (point) {
+        send('mousemove', x + 6, y);
+        send('mousemove', point.x, point.y);
+    }
+    send('mouseup', point?.x ?? x, point?.y ?? y);
+}
+
 export async function activateCompatibleTarget(element, compatibility) {
+    if (compatibility === chatCleaner) { nativeMouse(element); return; }
     if (compatibility === baiBaiImage) {
         const view = element.ownerDocument.defaultView;
         element.dispatchEvent(new view.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, composed: true, cancelable: true }));
@@ -50,7 +79,7 @@ function nativePointer(element, pointer) {
 
 export function prepareCompatibleTarget(element, pointer) {
     // This orb opens on a stationary pointerup, including pointercancel.
-    if (dockCompatibility(element) === baiBaiImage) return;
+    if ([baiBaiImage, chatCleaner].includes(dockCompatibility(element))) return;
     const send = nativePointer(element, pointer);
     const rect = element.getBoundingClientRect();
     const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
@@ -61,6 +90,7 @@ export function prepareCompatibleTarget(element, pointer) {
 }
 
 export function dropCompatibleTarget(element, point, pointer) {
+    if (dockCompatibility(element) === chatCleaner) { nativeMouse(element, point); return; }
     const send = nativePointer(element, pointer);
     if (dockCompatibility(element) === baiBaiImage) {
         // Its drag origin uses the untransformed layout position, even when

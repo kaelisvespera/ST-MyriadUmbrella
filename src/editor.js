@@ -2,7 +2,12 @@ import { getHost, notify, saveEditedMessage } from './host.js';
 import { locateDivider, locateText, replaceSpan } from './text-locate.js';
 import { editDialog } from './ui.js';
 import { COLLAPSE_CONTROL } from './details-collapse.js';
+import { mapRenderedMessageOffsetToRawOffset, estimateRawCaretOffsetByRenderedRatio } from './baibai-floor-caret.js';
 
+const FLOOR_HOLD_MS = 5000;
+const FLOOR_HOLD_MOVE = 15;
+const FLOOR_PRESS = 'st-tools-floor-press';
+const NATIVE_EDIT = '#curEditTextarea,.reasoning_edit_textarea';
 const BLOCKS = 'p,li,summary,pre,blockquote,h1,h2,h3,h4,h5,h6,td,th,div';
 const EDIT_CONTROLS = `button,a,input,textarea,select,[contenteditable]:not([contenteditable="false"]),${COLLAPSE_CONTROL}`;
 
@@ -144,13 +149,14 @@ function watchRenderedMessage(chat, row, currentRow, restore) {
     };
 }
 
-export function installEditor() {
+export function installEditor(readConfig) {
     const chat = document.getElementById('chat');
     if (!chat) return () => {};
     const style = document.createElement('style');
     style.id = 'st-tools-editor-style';
     style.textContent = `
         #chat .mes_text { touch-action: manipulation; }
+        #chat .mes_text.st-tools-floor-press { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
         #chat .mes_text hr { position: relative; cursor: pointer; overflow: visible; }
         #chat .mes_text hr::after { content: ""; position: absolute; inset: -15px 0; }
         #st-tools-editor.st-tools-touch-edit .popup-content { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
@@ -160,7 +166,7 @@ export function installEditor() {
 
     const { eventSource, eventTypes } = getHost();
     let revision = 0;
-    const onChatChange = () => { revision++; };
+    const onChatChange = () => { revision++; cancel(); stopFloorHold(); };
     eventSource.on(eventTypes.CHAT_CHANGED, onChatChange);
 
     let editing = false;
@@ -170,12 +176,99 @@ export function installEditor() {
     let taps = [];
     let lastTouchAt = -Infinity;
     let mouseSelection = null;
+    let floorHold;
+
+    // Port the original native pencil route, not a second save implementation.
+    const editFloor = (target, body, caret) => {
+        if (editing || disposed || !readConfig().floorEditor || !body.isConnected || !body.contains(target) || target.closest(EDIT_CONTROLS)
+            || chat.querySelector(NATIVE_EDIT)) return;
+        const row = target.closest('.mes[mesid]');
+        const pencil = row?.querySelector('.mes_button.mes_edit');
+        const context = getHost();
+        const index = Number(row?.getAttribute('mesid'));
+        const message = context.chat[index];
+        if (!pencil || !message || typeof message.mes !== 'string') return;
+
+        let offset;
+        if (caret && body.contains(caret.startContainer)) {
+            const prefix = document.createRange();
+            prefix.selectNodeContents(body);
+            prefix.setEnd(caret.startContainer, caret.startOffset);
+            const raw = message.mes;
+            const visible = sourceText(body.cloneNode(true));
+            const at = sourceText(prefix.cloneContents()).length;
+            const node = caret.startContainer;
+            const clicked = node.nodeType === Node.TEXT_NODE ? { text: node.textContent, offset: caret.startOffset } : null;
+            offset = mapRenderedMessageOffsetToRawOffset(raw, visible, at, clicked)
+                ?? estimateRawCaretOffsetByRenderedRatio(raw, visible, at);
+        }
+        window.getSelection()?.removeAllRanges();
+        pencil.click();
+        // TT and ST set the normal inline editor's caret during the pencil click.
+        // Move it once, after that setup, without refocusing or fighting keyboard input.
+        const editor = row.querySelector('#curEditTextarea');
+        if (Number.isInteger(offset) && editor instanceof HTMLTextAreaElement) {
+            // Textarea values normalize newlines; the raw message can use CRLF.
+            const normalizeNewlines = text => text.replace(/\r\n?/g, '\n');
+            const prefix = normalizeNewlines(message.mes).indexOf(editor.value);
+            const caret = normalizeNewlines(message.mes.slice(0, offset)).length - Math.max(0, prefix);
+            const position = Math.max(0, Math.min(caret, editor.value.length));
+            editor.setSelectionRange(position, position);
+            if (editor.scrollHeight > editor.clientHeight && editor.value.length) {
+                editor.scrollTop = (editor.scrollHeight - editor.clientHeight) * position / editor.value.length;
+            }
+        }
+    };
+
+    const stopFloorHold = () => {
+        if (!floorHold) return;
+        clearTimeout(floorHold.timer);
+        floorHold.body.classList.remove(FLOOR_PRESS);
+        floorHold = undefined;
+    };
+    const startFloorHold = event => {
+        if (!event.isPrimary || event.button !== 0) return;
+        const target = targetElement(event);
+        const body = target?.closest('.mes_text');
+        if (!body || !readConfig().floorEditor || editing || target.closest(EDIT_CONTROLS)
+            || !body.closest('.mes[mesid]')?.querySelector('.mes_button.mes_edit') || chat.querySelector(NATIVE_EDIT)) return;
+        const { pointerId, clientX, clientY, pointerType } = event;
+        const caret = caretRange(clientX, clientY);
+        const press = { pointerId, clientX, clientY, body, fired: false };
+        floorHold = press;
+        if (pointerType !== 'mouse') body.classList.add(FLOOR_PRESS);
+        press.timer = setTimeout(() => {
+            if (!readConfig().floorEditor || !body.isConnected) { stopFloorHold(); return; }
+            const hit = document.elementFromPoint(clientX, clientY);
+            if (!hit || !body.contains(hit) || hit.closest(EDIT_CONTROLS)) { stopFloorHold(); return; }
+            press.fired = true;
+            taps = [];
+            body.classList.remove(FLOOR_PRESS);
+            editFloor(hit, body, caret);
+        }, FLOOR_HOLD_MS);
+    };
+    const moveFloorHold = event => {
+        if (floorHold?.pointerId === event.pointerId
+            && Math.hypot(event.clientX - floorHold.clientX, event.clientY - floorHold.clientY) > FLOOR_HOLD_MOVE) stopFloorHold();
+    };
+    const endFloorHold = event => {
+        if (floorHold?.pointerId !== event.pointerId) return;
+        if (floorHold.fired && event.cancelable) event.preventDefault();
+        stopFloorHold();
+    };
+    const guardFloorTouchMenu = event => {
+        if (floorHold?.body.classList.contains(FLOOR_PRESS) && floorHold.body.contains(targetElement(event))) event.preventDefault();
+    };
+    const floorWindowBindings = {
+        pointerdown: stopFloorHold, pointermove: moveFloorHold,
+        pointerup: endFloorHold, pointercancel: endFloorHold, blur: stopFloorHold,
+    };
 
     const edit = async (event, selection, touch = null) => {
         const target = targetElement(event);
         const container = target?.closest('.mes_text');
         const row = container?.closest('.mes[mesid]');
-        if (!row || editing || disposed || target.closest(EDIT_CONTROLS)) return;
+        if (!row || editing || disposed || !readConfig().editor || target.closest(EDIT_CONTROLS) || chat.querySelector(NATIVE_EDIT)) return;
         const index = Number(row.getAttribute('mesid'));
         if (!Number.isInteger(index) || index < 0) return;
         const context = getHost();
@@ -276,7 +369,7 @@ export function installEditor() {
     const down = event => {
         lastTouchAt = performance.now();
         const target = targetElement(event);
-        const container = target?.closest('.mes_text');
+        const container = readConfig().editor && target?.closest('.mes_text');
         if (editing || !container || event.touches.length !== 1 || target.closest(EDIT_CONTROLS)) {
             cancel();
             return;
@@ -325,13 +418,19 @@ export function installEditor() {
         }
     };
 
-    const bindings = { mousedown: mouseDown, dblclick: doubleClick, touchstart: down, touchmove: move, touchend: up, touchcancel: cancel };
+    const bindings = {
+        mousedown: mouseDown, dblclick: doubleClick, touchstart: down, touchmove: move, touchend: up, touchcancel: cancel,
+        pointerdown: startFloorHold, contextmenu: guardFloorTouchMenu, selectstart: guardFloorTouchMenu, scroll: stopFloorHold,
+    };
+    for (const [name, handler] of Object.entries(floorWindowBindings)) window.addEventListener(name, handler, true);
     for (const [name, handler] of Object.entries(bindings)) chat.addEventListener(name, handler, name === 'touchend' ? { passive: false } : undefined);
     return () => {
         disposed = true;
         activeCleanup?.();
         for (const [name, handler] of Object.entries(bindings)) chat.removeEventListener(name, handler);
+        for (const [name, handler] of Object.entries(floorWindowBindings)) window.removeEventListener(name, handler, true);
         eventSource.removeListener(eventTypes.CHAT_CHANGED, onChatChange);
+        stopFloorHold();
         style.remove();
         cancel();
     };

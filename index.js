@@ -39,8 +39,8 @@ function apply() {
     if (config.dock && !dock) dock = installDock({ onDrop: element => floatingPositions?.rememberDrop(element) });
     if (config.locateReply && !cleanupReplyLocation) cleanupReplyLocation = installReplyLocation();
     if (!config.locateReply && cleanupReplyLocation) { cleanupReplyLocation(); cleanupReplyLocation = null; }
-    if (config.editor && !editor) editor = installEditor();
-    if (!config.editor && editor) { editor(); editor = null; }
+    if ((config.editor || config.floorEditor) && !editor) editor = installEditor(readConfig);
+    if (!config.editor && !config.floorEditor && editor) { editor(); editor = null; }
     if (config.detailsCollapse && !cleanupDetailsCollapse) cleanupDetailsCollapse = installDetailsCollapse();
     if (!config.detailsCollapse && cleanupDetailsCollapse) { cleanupDetailsCollapse(); cleanupDetailsCollapse = null; }
     if (config.sendReroll && !sendReroll) sendReroll = installSendReroll();
