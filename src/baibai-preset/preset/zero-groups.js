@@ -1,5 +1,3 @@
-const ZERO_GROUP_ID = 'st-tools-zero-new';
-
 export function presetOrderIds(preset) {
     const orders = preset?.prompt_order;
     if (!orders || typeof orders !== 'object') return [];
@@ -10,7 +8,7 @@ export function presetOrderIds(preset) {
     return Array.isArray(order) ? order.map(item => typeof item === 'string' ? item : item?.identifier).filter(id => typeof id === 'string' && id) : [];
 }
 
-export function groupZeroAdditions(state, before, after, zeroGroups = []) {
+export function groupZeroAdditions(state, before, after, zeroGroups = [], inherit = false) {
     const known = new Set(before);
     const added = new Set(after.filter(id => !known.has(id)));
     if (!added.size) return null;
@@ -37,16 +35,20 @@ export function groupZeroAdditions(state, before, after, zeroGroups = []) {
         return group;
     };
     let previous;
+    let changed = false;
     for (const id of after) {
         if (added.has(id) && !groupFor(id)) {
             const choice = explicit.get(id);
             const group = choice ? ensure(String(choice.id || 'zero:' + choice.name), choice.name, choice)
-                : groupFor(previous) ?? ensure(ZERO_GROUP_ID, 'Zero 新增');
-            Object.defineProperty(prompts, id, { value: { groupId: group.id }, enumerable: true, writable: true, configurable: true });
+                : inherit ? groupFor(previous) : null;
+            if (group) {
+                Object.defineProperty(prompts, id, { value: { groupId: group.id }, enumerable: true, writable: true, configurable: true });
+                changed = true;
+            }
         }
         previous = id;
     }
-    return { ...state, version: state?.version ?? 1, groups, prompts };
+    return changed ? { ...state, version: state?.version ?? 1, groups, prompts } : null;
 }
 
 // Zero does not provide a before-save event; its common save helper is the
@@ -69,9 +71,11 @@ export function installZeroPresetSaveBridge(manager, { getZeroState, getGroupSta
         const old = snapshots.get(name);
         const ids = presetOrderIds(preset);
         const zero = getZeroState();
-        const isZero = Boolean(active && zero && preset && isZeroPresetSave(new Error().stack));
+        const stack = active && zero && preset ? new Error().stack : '';
+        const isZero = isZeroPresetSave(stack);
+        const inherits = /\b(?:performStitch|performSingleClone)\b[^\n]*\/preset-manager\/stitch\.js[?:]/i.test(stack ?? '');
         const groups = isZero && old
-            ? groupZeroAdditions(getGroupState(preset), old, ids, Object.hasOwn(zero.groups ?? {}, name) ? zero.groups[name] : [])
+            ? groupZeroAdditions(getGroupState(preset), old, ids, Object.hasOwn(zero.groups ?? {}, name) ? zero.groups[name] : [], inherits)
             : null;
         const outgoing = groups ? setGroupState(preset, groups) : preset;
         const result = await prior.call(this, name, outgoing, ...args);

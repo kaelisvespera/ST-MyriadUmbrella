@@ -14,6 +14,10 @@ import { installCharacterFolders } from './src/character-folders.js';
 import { installTauriBack } from './src/tauri-back.js';
 import { installDetailsCollapse } from './src/details-collapse.js';
 import { installReplyLocation, registerChatNavigationCommands } from './src/chat-navigation.js';
+import { installDropdownBeautify } from './src/dropdown-beautify.js';
+import { installRecentChatGroups } from './src/recent-chat-groups.js';
+import { installWordCount } from './src/word-count.js';
+import { installLorebookEmbed } from './src/lorebook-embed.js';
 
 export { registerDetailsCollapse } from './src/details-collapse.js';
 
@@ -31,8 +35,23 @@ let cleanupTauriBack = null;
 let cleanupDetailsCollapse = null;
 let cleanupReplyLocation = null;
 
+const optionalTools = {
+    dropdownBeautify: installDropdownBeautify,
+    recentChatGroups: installRecentChatGroups,
+    wordCount: installWordCount,
+    lorebookEmbed: installLorebookEmbed,
+};
+const activeTools = new Map();
+
 function apply() {
     const config = readConfig();
+    for (const [name, install] of Object.entries(optionalTools)) {
+        if (config[name] && !activeTools.has(name)) activeTools.set(name, install());
+        if (!config[name] && activeTools.has(name)) {
+            activeTools.get(name)?.();
+            activeTools.delete(name);
+        }
+    }
     if (floatingPositions && !config.floatingPositions) { floatingPositions.destroy(); floatingPositions = null; }
     if (config.floatingPositions && !floatingPositions) floatingPositions = installFloatingPositions();
     if (dock && !config.dock) { dock.destroy(); dock = null; }
@@ -73,6 +92,8 @@ function init() {
 }
 
 export function disable() {
+    for (const stop of activeTools.values()) stop?.();
+    activeTools.clear();
     const ctx = getHost();
     ctx.eventSource.removeListener(ctx.eventTypes.APP_READY, init);
     cleanupTauriBack?.(); cleanupTauriBack = null;

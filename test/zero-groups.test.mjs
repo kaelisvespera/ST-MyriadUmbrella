@@ -5,13 +5,14 @@ import { groupZeroAdditions, installZeroPresetSaveBridge, presetOrderIds } from 
 
 const stored = { groups: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }], prompts: { a1: { groupId: 'a' }, a2: { groupId: 'a' }, b1: { groupId: 'b' } } };
 const order = ids => [{ character_id: 100001, order: ids.map(identifier => ({ identifier, enabled: false })) }];
-test('Zero additions inherit destination, explicit custom group or Zero 新增 without touching previous assignments', () => {
+test('Zero clone and stitch inherit a destination, while independent entries stay ungrouped', () => {
     const previous = ['a1','a2','b1','outside'];
     const after = ['first','a1','clone','stitched','a2','b1','explicit','outside','last'];
-    const updated = groupZeroAdditions(stored, previous, after, [{ id:'b',name:'B',ids:['explicit'] }]);
-    assert.deepEqual(updated.prompts, {...stored.prompts, first:{groupId:'st-tools-zero-new'}, clone:{groupId:'a'}, stitched:{groupId:'a'}, explicit:{groupId:'b'}, last:{groupId:'st-tools-zero-new'}});
+    const updated = groupZeroAdditions(stored, previous, after, [{ id:'b',name:'B',ids:['explicit'] }], true);
+    assert.deepEqual(updated.prompts, {...stored.prompts, clone:{groupId:'a'}, stitched:{groupId:'a'}, explicit:{groupId:'b'}});
     assert.deepEqual(stored.prompts,{a1:{groupId:'a'},a2:{groupId:'a'},b1:{groupId:'b'}});
     assert.equal(groupZeroAdditions(stored, previous, previous),null);
+    assert.equal(groupZeroAdditions(stored, previous, ['a1','brand-new','a2','b1','outside']),null);
 });
 test('Zero save bridge snapshots the old order even if Zero edits the cached preset in place, with one write', async () => {
     const cached = { prompt_order: order(['a1','a2','b1']), extensions:{groups:stored,other:'keep'} };
@@ -26,14 +27,16 @@ test('Zero save bridge snapshots the old order even if Zero edits the cached pre
     });
     const zero=vm.runInThisContext('(function savePresetWithoutRegexToast(manager,name,preset,opts){return manager.savePreset(name,preset,opts);})',
         { filename: '/scripts/extensions/third-party/Zero/preset-manager/utils.js' });
+    const clone = vm.runInThisContext('(function performSingleClone(save,...args){return save(...args);})', { filename: '/scripts/extensions/third-party/Zero/preset-manager/stitch.js' });
     cached.prompt_order[0].order.splice(1,0,{identifier:'added',enabled:false});
-    assert.equal(await zero(manager,'foo',cached,{skipUpdate:false}),'foo');
+    assert.equal(await clone(zero,manager,'foo',cached,{skipUpdate:false}),'foo');
     assert.deepEqual(saves[0].preset.extensions.groups.prompts.added,{groupId:'a'});
     assert.equal(saves[0].preset.extensions.other,'keep');
     assert.deepEqual(presetOrderIds(saves[0].preset),['a1','added','a2','b1']);
     inactive.prompt_order[0].order.push({identifier:'new',enabled:true});
     await zero(manager,'bar',inactive,{skipUpdate:true});
-    assert.deepEqual(inactive.extensions.groups.prompts.new,{groupId:'a'});
+    assert.equal(inactive.extensions.groups.prompts.new,undefined);
+    assert.deepEqual(presetOrderIds(saves[1].preset),['a1','new']);
     cached.prompt_order[0].order.push({identifier:'native',enabled:true});
     await manager.savePreset('foo',cached,{skipUpdate:true});
     assert.equal(cached.extensions.groups.prompts.native,undefined);

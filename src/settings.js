@@ -13,6 +13,7 @@ export function mountToolbox(root, { apply, manageDock, addDock, revealDock }) {
           <label class="tool-control"><span>正文局部编辑</span><input type="checkbox" data-setting="editor"></label>
           <label class="tool-control"><span>整楼编辑<small>长按正文 3 秒 · 光标定位到按住处</small></span><input type="checkbox" data-setting="floorEditor"></label>
           <label class="tool-control"><span>折叠区块底部收起</span><input type="checkbox" data-setting="detailsCollapse"></label>
+          <label class="tool-control"><span>字数统计<small>在消息操作区显示统计按钮</small></span><input type="checkbox" data-setting="wordCount"></label>
         </div>
       </section>
       <section class="tool-group" aria-labelledby="tools-qr-title">
@@ -35,6 +36,7 @@ export function mountToolbox(root, { apply, manageDock, addDock, revealDock }) {
             <button type="button" data-add>点选添加</button>
           </div>
           <label class="tool-control"><span>记住悬浮球位置</span><input type="checkbox" data-setting="floatingPositions"></label>
+          <label class="tool-control"><span>下拉选项框美化</span><input type="checkbox" data-setting="dropdownBeautify"></label>
           <div class="tool-notice">
             <label for="toolbox-notice">通知外观</label>
             <select id="toolbox-notice" data-toast><option value="off">酒馆原样</option><option value="bar">顶部长细条</option></select>
@@ -46,6 +48,8 @@ export function mountToolbox(root, { apply, manageDock, addDock, revealDock }) {
         <h3 id="tools-cards-title"><i class="fa-regular fa-folder-open" aria-hidden="true"></i>角色与预设</h3>
         <div class="tool-sheet">
           <label class="tool-control"><span>角色卡文件夹</span><input type="checkbox" data-setting="foldersEnabled"></label>
+          <label class="tool-control"><span>首页聊天按角色分组<small>各组默认折叠</small></span><input type="checkbox" data-setting="recentChatGroups"></label>
+          <label class="tool-control"><span>世界书自动回写<small>保存世界书后更新角色卡内嵌副本</small></span><input type="checkbox" data-setting="lorebookEmbed"></label>
           <label class="tool-control"><span>随卡保存预设开关</span><input type="checkbox" data-setting="presetToggles"></label>
           <label class="tool-control"><span>预设分组</span><input type="checkbox" data-setting="presetGrouping"></label>
           <div data-preset-group-actions hidden>
