@@ -80,6 +80,7 @@ export function createHomeWindow(surface) {
   const host = surface.getRootNode().host;
   let gesture = null;
   let preferredPosition = null;
+  let resizeFrame = 0;
 
   function place(left, top, { width, height }) {
     const view = readPanelViewport(win);
@@ -144,7 +145,11 @@ export function createHomeWindow(surface) {
     surface.style.height = `${height}px`;
     place(preferredPosition?.left ?? view.left + view.width - width - 20, preferredPosition?.top ?? view.top + 70, { width, height });
   }
-  const resize = () => { stop(); refresh(); };
+  const resize = () => {
+    if (resizeFrame) return;
+    if (!win.requestAnimationFrame) { stop(); refresh(); return; }
+    resizeFrame = win.requestAnimationFrame(() => { resizeFrame = 0; stop(); refresh(); });
+  };
   const listeners = [['pointerdown', down], ['pointermove', move], ['pointerup', up], ['pointercancel', up], ['lostpointercapture', up]];
   for (const [type, handler] of listeners) surface.addEventListener(type, handler);
   win.addEventListener('resize', resize);
@@ -154,6 +159,7 @@ export function createHomeWindow(surface) {
   win.visualViewport?.addEventListener('scroll', resize);
   refresh();
   return () => {
+    if (resizeFrame) win.cancelAnimationFrame(resizeFrame);
     stop();
     for (const [type, handler] of listeners) surface.removeEventListener(type, handler);
     win.removeEventListener('resize', resize);

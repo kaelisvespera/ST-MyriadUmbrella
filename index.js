@@ -17,6 +17,7 @@ import { installReplyLocation, registerChatNavigationCommands } from './src/chat
 import { installDropdownBeautify } from './src/dropdown-beautify.js';
 import { installRecentChatGroups } from './src/recent-chat-groups.js';
 import { installWordCount } from './src/word-count.js';
+import { installTimeFormat } from './src/time-format.js';
 import { installLorebookEmbed } from './src/lorebook-embed.js';
 
 export { registerDetailsCollapse } from './src/details-collapse.js';
@@ -39,6 +40,7 @@ const optionalTools = {
     dropdownBeautify: config => installDropdownBeautify(config.dropdownTheme),
     recentChatGroups: installRecentChatGroups,
     wordCount: installWordCount,
+    timeFormat: config => installTimeFormat(config, document.getElementById('chat'), getHost),
     lorebookEmbed: installLorebookEmbed,
 };
 const activeTools = new Map();
@@ -52,6 +54,7 @@ function apply() {
             activeTools.delete(name);
         }
     }
+    activeTools.get('timeFormat')?.update?.(config);
     activeTools.get('dropdownBeautify')?.setTheme?.(config.dropdownTheme);
     if (floatingPositions && !config.floatingPositions) { floatingPositions.destroy(); floatingPositions = null; }
     if (config.floatingPositions && !floatingPositions) floatingPositions = installFloatingPositions();
@@ -89,6 +92,11 @@ function init() {
     cleanupTauriBack = installTauriBack(() => home?.handleBack() || dock?.handleBack?.());
     registerCommands();
     registerChatNavigationCommands();
+    const { SlashCommandParser, SlashCommand } = getHost();
+    SlashCommandParser?.addCommandObject(SlashCommand.fromProps({
+        name: 'timeformat', aliases: ['tf'], helpString: '打开千机伞的聊天时间格式设置',
+        callback: () => { home?.openTimeFormat(); return ''; },
+    }));
     void migrateQuickReplies().catch(error => { console.error('[千机伞] QR 集合更名失败', error); notify(error.message, 'warning'); });
     apply();
 }

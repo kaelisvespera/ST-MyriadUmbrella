@@ -88,6 +88,27 @@ export const homeCss = `
     .toolbox .wc-exclusions-body{padding-bottom:4px}
     .toolbox .wc-footer{display:flex;justify-content:flex-end}
     .toolbox .wc-settings #wc-save-btn{background:var(--tt-ink);color:var(--tt-surface);font-weight:650;min-width:96px}
+    .time-format-settings{display:grid;grid-template-columns:minmax(0,1fr);gap:7px;padding:0 8px 10px;font-size:12px}
+    .tf-preview{padding:7px 9px;border-radius:6px;background:var(--tool-fill);border-inline-start:2px solid var(--tt-ink)}
+    .tf-preview small{margin:0}
+    .tf-preview output{display:block;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;font-weight:600}
+    .tf-row{margin:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(90px,.95fr);min-height:37px;gap:8px}
+    .tf-row :is(input[type=text],select){width:100%;min-width:0}
+    .tf-row input[type=text]{min-height:36px;padding:2px 6px;font-size:16px;border:1px solid var(--tool-line);border-radius:6px;background:var(--tt-surface)}
+    .tf-row input[type=checkbox]{justify-self:end}
+    .tf-fields,.tf-more{border-top:1px solid var(--tool-line)}
+    .tf-field{display:flex;align-items:center;gap:5px}
+    .tf-field label{flex:1;min-width:0;justify-content:space-between;padding:0 3px}
+    .tf-field button{width:35px;flex:none}
+    .tf-more summary{min-height:36px;display:flex;align-items:center;justify-content:space-between;cursor:pointer}
+    .tf-more summary::after{content:'›';font-size:17px;line-height:1}
+    .tf-more[open] summary::after{transform:rotate(90deg)}
+    .tf-hint{font-size:11px;color:var(--tool-soft);margin:2px 0 6px}
+    .tf-options{color:var(--tool-soft)}
+    .tf-actions,.tf-favorite-row{display:flex;gap:6px;flex-wrap:wrap}
+    .tf-favorite-row{margin-bottom:4px}
+    .tf-favorite-row button:first-child{flex:1;overflow-wrap:anywhere;text-align:start}
+    .toolbox .tf-actions [data-apply]{background:var(--tt-ink);color:var(--tt-surface);margin-inline-start:auto;font-weight:650}
     .toolbox button:hover{background:var(--tool-fill)}
     .tools-heading{margin:0;font-size:17px;font-weight:680;line-height:1.3}
     :host(.tools-active){z-index:2147483646}

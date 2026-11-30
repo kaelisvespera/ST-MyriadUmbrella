@@ -1,4 +1,5 @@
 import { readConfig, writeConfig } from './config.js';
+import { mountTimeFormatSettings } from './time-format-settings.js';
 import { getDropdownTheme } from './dropdown-beautify.js';
 import { notify } from './host.js';
 import { quickRepliesEnabled, setQuickRepliesEnabled } from './reroll.js';
@@ -67,6 +68,13 @@ export function mountToolbox(root, { apply, manageDock, addDock, revealDock, mou
               <select id="toolbox-dropdown-theme"><option value="st">跟随 ST 主题</option><option value="day">白天</option><option value="night">夜间</option></select>
             </div>
           </div>
+          <div class="tool-parent" data-time-format-row>
+            <label class="tool-control"><span>聊天时间格式<small>自定义每条消息旁的时间</small></span><input type="checkbox" data-setting="timeFormat"></label>
+            <details class="tool-children tool-disclosure" data-time-format-actions hidden>
+              <summary>时间格式设置<span aria-hidden="true"></span></summary>
+              <div class="time-format-settings"></div>
+            </details>
+          </div>
           <div class="tool-notice">
             <label for="toolbox-notice">通知外观</label>
             <select id="toolbox-notice" data-toast><option value="off">酒馆原样</option><option value="bar">顶部长细条</option></select>
@@ -117,11 +125,21 @@ export function mountToolbox(root, { apply, manageDock, addDock, revealDock, mou
     wordActions.addEventListener('toggle', () => {
         if (wordActions.open && wordCount.checked) void mountWordCount(wordPanel);
     });
+    const timeFormat = root.querySelector('[data-setting="timeFormat"]');
+    const timeActions = root.querySelector('[data-time-format-actions]');
+    const timePanel = timeActions.querySelector('.time-format-settings');
+    timeActions.addEventListener('toggle', () => {
+        if (timeActions.open && timeFormat.checked && !timePanel.hasChildNodes()) {
+            mountTimeFormatSettings(timePanel, readConfig, writeConfig, apply);
+        }
+    });
     const syncActions = () => {
         dockActions.hidden = !dock.checked;
         groupActions.hidden = !grouping.checked;
         dropdownActions.hidden = !dropdown.checked;
         wordActions.hidden = !wordCount.checked;
+        timeActions.hidden = !timeFormat.checked;
+        if (!timeFormat.checked) timeActions.open = false;
         if (!wordCount.checked) wordActions.open = false;
     };
     for (const input of root.querySelectorAll('[data-setting]')) {
@@ -154,7 +172,17 @@ export function mountToolbox(root, { apply, manageDock, addDock, revealDock, mou
     });
     return {
         refresh,
+        openTimeFormat() {
+            if (timeFormat.checked) timeActions.open = true;
+            root.querySelector('[data-time-format-row]').scrollIntoView({ block: 'start', behavior: 'instant' });
+        },
         handleBack() {
+            if (timeActions.open && !timeActions.hidden) {
+                const child = timePanel.querySelector('details[open]');
+                if (child) child.open = false;
+                else timeActions.open = false;
+                return true;
+            }
             if (!wordActions.open || wordActions.hidden) return false;
             const child = wordPanel.querySelector('details[open]');
             const expanded = wordPanel.querySelector('.wc-toggle-rule[aria-expanded="true"]');

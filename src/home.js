@@ -88,6 +88,12 @@ export function installHome(actions) {
     const removeWand = installWandEntry(open);
     return {
         handleBack,
+        openTimeFormat() {
+            open();
+            const tab = dialog?.querySelector('[data-tab=tools]');
+            if (tab?.getAttribute('aria-selected') !== 'true') tab?.click();
+            toolbox?.openTimeFormat();
+        },
         refreshTheme() { library?.refreshTheme(); },
         destroy() { close(); removeWand(); document.fonts.delete(monthFont); },
     };
