@@ -8,7 +8,9 @@ function decodeEntity(token) {
     return entityDecoder.value;
 }
 
-function projection(source, rendered = false) {
+const visibleProjection = source => source.replace(/[\s\u200B`*~_]/g, '');
+
+function projection(source) {
     const positions = [];
     const ends = [];
     let text = '';
@@ -23,14 +25,12 @@ function projection(source, rendered = false) {
             ends.push(end ?? start + offset + 1);
         }
     };
-    if (!rendered) {
-        for (const match of source.matchAll(tokens)) {
-            append(source.slice(cursor, match.index), cursor);
-            const token = match[0];
-            cursor = match.index + token.length;
-            if (token.startsWith('&')) append(decodeEntity(token), match.index, cursor);
-            if (token.startsWith('\\')) append(token.slice(1), match.index, cursor);
-        }
+    for (const match of source.matchAll(tokens)) {
+        append(source.slice(cursor, match.index), cursor);
+        const token = match[0];
+        cursor = match.index + token.length;
+        if (token.startsWith('&')) append(decodeEntity(token), match.index, cursor);
+        if (token.startsWith('\\')) append(token.slice(1), match.index, cursor);
     }
     append(source.slice(cursor), cursor);
     return { text, positions, ends };
@@ -63,7 +63,7 @@ function renderedOccurrence(raw, source, matches, needle, ordinal, visibleCount,
         cursor = boundary.offset;
     }
     parts.push(raw.slice(cursor));
-    const rendered = projection(renderText(parts.join('')), true).text;
+    const rendered = visibleProjection(renderText(parts.join('')));
     const traced = matches.map(() => ({ s: [], e: [] }));
     let clean = '';
     cursor = 0;
@@ -87,21 +87,21 @@ export function locateText(raw, text, { visibleText, beforeText, renderText, who
     const selected = text.trim();
     if (!selected) return null;
     const source = projection(raw);
-    const needle = projection(selected, true).text;
+    const needle = visibleProjection(selected);
     const matches = occurrences(source.text, needle);
     let index = matches.length === 1 ? matches[0] : -1;
     // Use the clicked DOM occurrence. When hidden source changes the count,
     // ask the host which raw candidate actually survives its rendering rules.
     if (typeof visibleText === 'string') {
-        const visibleMatches = occurrences(projection(visibleText, true).text, needle);
-        const ordinal = typeof beforeText === 'string' ? visibleMatches.indexOf(projection(beforeText, true).text.length) : -1;
+        const visibleMatches = occurrences(visibleProjection(visibleText), needle);
+        const ordinal = typeof beforeText === 'string' ? visibleMatches.indexOf(visibleProjection(beforeText).length) : -1;
         if (visibleMatches.length !== matches.length) {
             index = renderedOccurrence(raw, source, matches, needle, ordinal, visibleMatches.length, renderText);
         } else if (typeof beforeText === 'string') {
             index = ordinal < 0 ? -1 : matches[ordinal];
         }
     } else if (matches.length > 1 && typeof beforeText === 'string') {
-        const offset = projection(beforeText, true).text.length;
+        const offset = visibleProjection(beforeText).length;
         if (matches.includes(offset)) index = offset;
     }
     if (index < 0) return null;

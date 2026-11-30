@@ -24,11 +24,13 @@ export function mountToolbox(root, { apply, manageDock, addDock, revealDock, mou
         <h3 id="tools-reading-title"><i class="fa-solid fa-book-open" aria-hidden="true"></i>聊天阅读</h3>
         <div class="tool-sheet">
           <label class="tool-control"><span>折叠区块底部收起</span><input type="checkbox" data-setting="detailsCollapse"></label>
-          <label class="tool-control"><span>楼层字数统计<small>在消息操作区显示统计按钮</small></span><input type="checkbox" data-setting="wordCount"></label>
-          <details class="tool-disclosure" data-word-count-actions hidden>
-            <summary>统计设置</summary>
-            <div data-word-count-panel></div>
-          </details>
+          <div class="tool-parent">
+            <label class="tool-control"><span>楼层字数统计<small>在消息操作区显示统计按钮</small></span><input type="checkbox" data-setting="wordCount"></label>
+            <details class="tool-children tool-disclosure" data-word-count-actions hidden>
+              <summary>统计设置<span aria-hidden="true"></span></summary>
+              <div data-word-count-panel></div>
+            </details>
+          </div>
         </div>
       </section>
       <section class="tool-group" aria-labelledby="tools-qr-title">
@@ -44,11 +46,13 @@ export function mountToolbox(root, { apply, manageDock, addDock, revealDock, mou
       <section class="tool-group" aria-labelledby="tools-dock-title">
         <h3 id="tools-dock-title"><i class="fa-solid fa-layer-group" aria-hidden="true"></i>悬浮球</h3>
         <div class="tool-sheet">
-          <label class="tool-control"><span>悬浮球收纳</span><input type="checkbox" data-setting="dock" aria-label="启用悬浮球收纳"></label>
-          <div class="tool-actions" data-dock-actions hidden>
-            <button type="button" data-reveal>显示收纳球</button>
-            <button type="button" data-manage>管理</button>
-            <button type="button" data-add>点选添加</button>
+          <div class="tool-parent">
+            <label class="tool-control"><span>悬浮球收纳</span><input type="checkbox" data-setting="dock" aria-label="启用悬浮球收纳"></label>
+            <div class="tool-children tool-actions" role="group" aria-label="悬浮球收纳操作" data-dock-actions hidden>
+              <button type="button" data-reveal>显示收纳球</button>
+              <button type="button" data-manage>管理</button>
+              <button type="button" data-add>点选添加</button>
+            </div>
           </div>
           <label class="tool-control"><span>记住悬浮球位置</span><input type="checkbox" data-setting="floatingPositions"></label>
         </div>
@@ -56,10 +60,12 @@ export function mountToolbox(root, { apply, manageDock, addDock, revealDock, mou
       <section class="tool-group" aria-labelledby="tools-appearance-title">
         <h3 id="tools-appearance-title"><i class="fa-solid fa-palette" aria-hidden="true"></i>界面外观</h3>
         <div class="tool-sheet">
-          <label class="tool-control"><span>下拉选项框美化</span><input type="checkbox" data-setting="dropdownBeautify"></label>
-          <div class="tool-notice" data-dropdown-actions hidden>
-            <label for="toolbox-dropdown-theme">下拉框主题</label>
-            <select id="toolbox-dropdown-theme"><option value="st">跟随 ST 主题</option><option value="day">白天</option><option value="night">夜间</option></select>
+          <div class="tool-parent">
+            <label class="tool-control"><span>下拉选项框美化</span><input type="checkbox" data-setting="dropdownBeautify"></label>
+            <div class="tool-children tool-notice" role="group" aria-label="下拉选项框美化设置" data-dropdown-actions hidden>
+              <label for="toolbox-dropdown-theme">下拉框主题</label>
+              <select id="toolbox-dropdown-theme"><option value="st">跟随 ST 主题</option><option value="day">白天</option><option value="night">夜间</option></select>
+            </div>
           </div>
           <div class="tool-notice">
             <label for="toolbox-notice">通知外观</label>
@@ -82,13 +88,15 @@ export function mountToolbox(root, { apply, manageDock, addDock, revealDock, mou
         </div>
       </section>
       <section class="tool-group" aria-labelledby="tools-preset-title">
-        <h3 id="tools-preset-title"><i class="fa-solid fa-sliders" aria-hidden="true"></i>预设与提示词</h3>
+        <h3 id="tools-preset-title"><i class="fa-solid fa-sliders" aria-hidden="true"></i>预设</h3>
         <div class="tool-sheet">
           <label class="tool-control"><span>随卡保存预设开关</span><input type="checkbox" data-setting="presetToggles"></label>
-          <label class="tool-control"><span>预设分组</span><input type="checkbox" data-setting="presetGrouping"></label>
-          <div data-preset-group-actions hidden>
-            <label class="tool-control"><span>手机预设条目整条拖拽</span><input type="checkbox" data-setting="presetMobileWholeRowDrag"></label>
-            <label class="tool-control"><span>分组后把编辑按钮收进菜单</span><input type="checkbox" data-setting="presetGroupingEditButtonInMenu"></label>
+          <div class="tool-parent">
+            <label class="tool-control"><span>预设分组</span><input type="checkbox" data-setting="presetGrouping"></label>
+            <div class="tool-children" role="group" aria-label="预设分组的子选项" data-preset-group-actions hidden>
+              <label class="tool-control"><span>手机预设条目整条拖拽</span><input type="checkbox" data-setting="presetMobileWholeRowDrag"></label>
+              <label class="tool-control"><span>把编辑按钮收进菜单</span><input type="checkbox" data-setting="presetGroupingEditButtonInMenu"></label>
+            </div>
           </div>
         </div>
       </section>

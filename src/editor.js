@@ -28,6 +28,11 @@ function selectedRange() {
     return selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0).cloneRange() : null;
 }
 
+function scopeText(root, range) {
+    if (!root.querySelector(COLLAPSE_CONTROL)) return range ? range.toString() : root.textContent;
+    return sourceText(range ? range.cloneContents() : root.cloneNode(true));
+}
+
 function sourceText(root, ignored = COLLAPSE_CONTROL) {
     root.querySelectorAll(ignored).forEach(element => element.remove());
     return root.textContent;
@@ -37,7 +42,7 @@ function clickedText(event, target, container, selection) {
     if (selection && container.contains(selection.commonAncestorContainer)
         && Array.from(selection.getClientRects()).some(rect => event.clientX >= rect.left && event.clientX <= rect.right
             && event.clientY >= rect.top && event.clientY <= rect.bottom)) {
-        const text = container.querySelector(COLLAPSE_CONTROL) ? sourceText(selection.cloneContents()) : selection.toString();
+        const text = scopeText(container, selection);
         return { range: selection, text, wholeBlock: false };
     }
     const caret = caretRange(event.clientX, event.clientY);
@@ -48,7 +53,7 @@ function clickedText(event, target, container, selection) {
     if (block && block !== container && container.contains(block)) {
         const range = document.createRange();
         range.selectNodeContents(block);
-        const text = sourceText(block.cloneNode(true), `details,ul,ol,${COLLAPSE_CONTROL}`);
+        const text = !block.querySelector('details,ul,ol,' + COLLAPSE_CONTROL) ? block.textContent : sourceText(block.cloneNode(true), `details,ul,ol,${COLLAPSE_CONTROL}`);
         if (text.trim()) return { range, text, wholeBlock: true };
     }
     if (inBody && node.nodeType === Node.TEXT_NODE) {
@@ -76,10 +81,9 @@ function locateEdit(event, target, container, selection, context, message, index
     const prefix = document.createRange();
     prefix.selectNodeContents(container);
     prefix.setEnd(picked.range.startContainer, picked.range.startOffset);
-    const containsControls = container.querySelector(COLLAPSE_CONTROL);
     return locateText(raw, picked.text, {
-        visibleText: containsControls ? sourceText(container.cloneNode(true)) : container.textContent,
-        beforeText: containsControls ? sourceText(prefix.cloneContents()) : prefix.toString(),
+        visibleText: scopeText(container),
+        beforeText: scopeText(container, prefix),
         wholeBlock: picked.wholeBlock,
         renderText: marked => {
             const template = document.createElement('template');
@@ -97,6 +101,7 @@ function detailsState(container) {
 }
 
 function restoreDetails(row, states) {
+    if (!states.length) return;
     const details = Array.from(row.querySelectorAll('.mes_text details'));
     const restored = new Set();
     for (const [index, state] of states.entries()) {
@@ -108,7 +113,7 @@ function restoreDetails(row, states) {
         }
         if (!element) continue;
         restored.add(element);
-        element.open = state.open;
+        if (element.open !== state.open) element.open = state.open;
     }
 }
 
@@ -159,9 +164,12 @@ function restoreFloorAfterEdit(chat, row, body, target, currentRow, openEditor, 
     function schedule() {
         if (!frame) frame = requestAnimationFrame(restore);
     }
-    const observer = new MutationObserver(() => {
-        if (editor.isConnected && currentRow()?.contains(editor)) return;
-        if (!currentRow()) { stop(); return; }
+    const observer = new MutationObserver(records => {
+        if (editor.isConnected && row.contains(editor)) return;
+        const updated = currentRow();
+        if (!updated) { stop(); return; }
+        if (finished && !records.some(record => updated.contains(record.target)
+            || Array.from(record.addedNodes).some(node => node.contains(updated)))) return;
         if (!finished) {
             finished = true;
             for (const type of userEvents) window.addEventListener(type, stop, true);
@@ -255,8 +263,8 @@ export function installEditor(readConfig) {
             prefix.selectNodeContents(body);
             prefix.setEnd(caret.startContainer, caret.startOffset);
             const raw = message.mes;
-            const visible = sourceText(body.cloneNode(true));
-            const at = sourceText(prefix.cloneContents()).length;
+            const visible = scopeText(body);
+            const at = scopeText(body, prefix).length;
             const node = caret.startContainer;
             const clicked = node.nodeType === Node.TEXT_NODE ? { text: node.textContent, offset: caret.startOffset } : null;
             offset = mapRenderedMessageOffsetToRawOffset(raw, visible, at, clicked)
@@ -334,6 +342,7 @@ export function installEditor(readConfig) {
         editing = true;
         const offset = row.getBoundingClientRect().top - chat.getBoundingClientRect().top;
         const details = detailsState(container);
+        const viewportHeight = window.visualViewport?.height;
         let userScrolled = false;
         let render;
         let dialog;
@@ -367,9 +376,19 @@ export function installEditor(readConfig) {
             console.error('[千机伞] 编辑失败', error);
             if (!disposed) notify(error.message || '文字修改未能完成，请重新打开编辑。', 'error');
         } finally {
-            if (touch && !disposed && isCurrent()) {
-                // The native keyboard may still be settling after the popup closes.
-                await new Promise(resolve => setTimeout(resolve, 300));
+            if (touch && !disposed && isCurrent() && viewportHeight - window.visualViewport?.height > 30) {
+                // Wait only if the native keyboard still occupies the viewport.
+                await new Promise(resolve => {
+                    const viewport = window.visualViewport;
+                    const settle = () => {
+                        clearTimeout(fallback);
+                        viewport.removeEventListener('resize', resize);
+                        resolve();
+                    };
+                    const resize = () => { if (viewportHeight - viewport.height <= 30) settle(); };
+                    const fallback = setTimeout(settle, 300);
+                    viewport.addEventListener('resize', resize);
+                });
             }
             const updated = isCurrent() && currentRow();
             if (updated && !userScrolled) {
@@ -399,8 +418,7 @@ export function installEditor(readConfig) {
         const config = readConfig();
         const target = targetElement(event);
         const container = target?.closest('.mes_text');
-        if (!(config.editor || config.floorEditor) || !container || editing || target.closest(EDIT_CONTROLS)
-            || chat.querySelector(NATIVE_EDIT)) { cancel(); return; }
+        if (!(config.editor || config.floorEditor) || !container || editing || target.closest(EDIT_CONTROLS)) { cancel(); return; }
 
         const time = performance.now();
         const { clientX: x, clientY: y } = point;
@@ -430,7 +448,8 @@ export function installEditor(readConfig) {
         }
     };
     const mouseDown = event => {
-        if (!isTouchMouse(event) && event.button === 0 && (!taps.length || event.detail === 1)) mouseSelection = selectedRange();
+        if (event.button === 0 && (!taps.length || event.detail === 1) && !isTouchMouse(event)
+            && targetElement(event)?.closest('.mes_text')) mouseSelection = selectedRange();
     };
     const click = event => {
         if (event.button === 0 && event.detail > 0 && !isTouchMouse(event)) recordTap(event, event, mouseSelection);
@@ -449,7 +468,8 @@ export function installEditor(readConfig) {
             id: touch.identifier,
             x: touch.clientX, y: touch.clientY,
             time: lastTouchAt, scrollTop: chat.scrollTop,
-            container, selection: selectedRange(),
+            container, selection: lastTouchAt - (taps.at(-1)?.time ?? -Infinity) > TAP_GAP_MS
+                || taps.at(-1)?.container !== container ? selectedRange() : null,
         };
     };
     const move = event => {
@@ -483,7 +503,7 @@ export function installEditor(readConfig) {
         scroll: cancel, wheel: cancel,
     };
     window.addEventListener('blur', cancel);
-    for (const [name, handler] of Object.entries(bindings)) chat.addEventListener(name, handler, name === 'touchend' ? { passive: false } : undefined);
+    for (const [name, handler] of Object.entries(bindings)) chat.addEventListener(name, handler, name === 'touchend' ? { passive: false } : ['touchstart', 'touchmove', 'wheel'].includes(name) ? { passive: true } : undefined);
     return () => {
         disposed = true;
         activeCleanup?.();

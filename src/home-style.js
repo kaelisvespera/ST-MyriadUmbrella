@@ -52,19 +52,37 @@ export const homeCss = `
     .toolbox .tool-notice label{flex:1 1 auto;margin:0;min-height:0}
     .toolbox :is(button,select){min-height:36px;max-width:100%;padding:4px 8px;border:1px solid var(--tool-line);border-radius:6px;background:var(--tt-surface);color:var(--tt-ink);font-size:12px}
     .toolbox :is(button,select):focus-visible{outline-color:var(--tt-ink);outline-offset:1px}
-    .toolbox .tool-disclosure>summary{cursor:pointer;min-height:44px;padding:11px;line-height:22px}
-    .toolbox .wc-settings{padding:0 11px 11px;font-size:13px;min-width:0}
-    .toolbox .wc-settings h4{font-size:13px;margin:12px 0 6px}
-    .toolbox .wc-hint{color:var(--tool-soft);font-size:12px;margin:0 0 8px}
-    .toolbox .wc-options,.toolbox .wc-exclusions{border:1px solid var(--tool-line);border-radius:8px;background:var(--tt-surface);padding:6px 9px}
-    .toolbox .wc-option{cursor:pointer;gap:10px;min-height:38px}
-    .toolbox .wc-exclusions{margin-top:10px}
-    .toolbox .wc-exclusions>summary{cursor:pointer;min-height:36px;padding:6px 0}
+    .toolbox .tool-children{margin:0 10px 10px 16px;padding-left:6px;border-inline-start:2px solid var(--tool-line);background:var(--tt-surface);border-radius:0 7px 7px 0}
+    .toolbox .tool-children.tool-actions,.toolbox .tool-children.tool-notice{padding:5px 8px}
+    .toolbox .tool-children .tool-control{font-size:12px;min-height:40px}
+    .toolbox .tool-children .tool-control+.tool-control{border-top:1px solid var(--tool-line)}
+    .toolbox :is(.tool-disclosure,.wc-exclusions)>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:42px;list-style:none;cursor:pointer}
+    .toolbox summary::-webkit-details-marker{display:none}
+    .toolbox .tool-disclosure>summary{padding:0 8px;font-size:13px}
+    .toolbox .tool-disclosure>summary>span,.toolbox .wc-chevron{width:7px;height:7px;flex:none;margin-inline:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);opacity:.7}
+    .toolbox .tool-disclosure[open]>summary>span,.toolbox .wc-exclusions[open]>summary .wc-chevron,.toolbox .wc-toggle-rule[aria-expanded=true] .wc-chevron{transform:rotate(225deg)}
+    .toolbox .wc-settings{display:grid;gap:8px;padding:0 8px 9px;font-size:13px;min-width:0}
+    .toolbox .wc-options,.toolbox #wc-rules-container:not(:empty){padding:0 5px;border-bottom:1px solid var(--tool-line)}
+    .toolbox .wc-option{justify-content:space-between;cursor:pointer;min-height:39px}
+    .toolbox .wc-options .wc-option+.wc-option,.toolbox .wc-rule-item+.wc-rule-item{border-top:1px solid var(--tool-line)}
+    .toolbox .wc-section-title{display:flex;justify-content:space-between;align-items:center;gap:7px}
+    .toolbox .wc-section-title h4{margin:0;font-size:13px}
+    .toolbox :is(#wc-add-rule-btn,#wc-add-regex-btn){background:none;border:0;min-height:36px}
+    .toolbox .wc-rule-header{display:flex;align-items:center;gap:5px;min-height:47px}
+    .toolbox .wc-drag-handle{display:grid;place-items:center;padding:4px;min-width:23px;min-height:38px;color:var(--tool-soft);cursor:grab;touch-action:none}
+    .toolbox .wc-toggle-rule{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;flex:1;min-width:0;text-align:left;line-height:1.12;padding:5px 1px;background:none;border:0}
+    .toolbox .wc-rule-name-display{grid-column:1;overflow-wrap:anywhere;font-weight:650}
+    .toolbox .wc-rule-mode-display{grid-column:1;margin-top:4px;font-size:10px}
+    .toolbox .wc-toggle-rule .wc-chevron{grid-column:2;grid-row:1/3;align-self:center}
+    .toolbox .wc-disabled .wc-toggle-rule{opacity:.65}
+    .toolbox .wc-rule-body{padding:0 0 9px}
     .toolbox .wc-settings .text_pole{min-width:0;max-width:100%;min-height:36px;background:var(--tt-surface);color:var(--tt-ink);border:1px solid var(--tool-line);border-radius:6px}
-    .toolbox .wc-settings input[type=checkbox]{width:32px!important;height:18px!important;flex:none}
-    .toolbox .wc-rule-name-display{min-width:0;overflow-wrap:anywhere}
-    .toolbox .wc-rule-mode-display{flex:none;white-space:nowrap}
-    .toolbox .wc-settings #wc-save-btn{background:var(--tt-ink);color:var(--tt-surface);font-weight:650}
+    .toolbox .wc-settings input[type=checkbox]{width:32px!important;height:18px!important}
+    .toolbox .wc-delete-rule{align-self:start}
+    .toolbox .wc-exclusions{border-top:1px solid var(--tool-line)}
+    .toolbox .wc-exclusions-body{padding-bottom:4px}
+    .toolbox .wc-footer{display:flex;justify-content:flex-end}
+    .toolbox .wc-settings #wc-save-btn{background:var(--tt-ink);color:var(--tt-surface);font-weight:650;min-width:96px}
     .toolbox button:hover{background:var(--tool-fill)}
     .tools-heading{margin:0;font-size:17px;font-weight:680;line-height:1.3}
     :host(.tools-active){z-index:2147483646}

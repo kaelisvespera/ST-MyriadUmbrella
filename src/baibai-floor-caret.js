@@ -1,5 +1,6 @@
 // Ported with permission from baibai-git/ST-BaiBai-Tools, src/chat/tripleClickEdit.js @ d828d68.
 export function mapRenderedMessageOffsetToRawOffset(rawText, renderedText, renderedOffset, clickedTextInfo = null) {
+    if (rawText && rawText === renderedText) return Math.max(0, Math.min(renderedOffset, rawText.length));
     const rawProjection = buildRawMessageTextProjection(rawText);
     const rawComparable = buildComparableTextIndex(rawProjection.text, rawProjection.offsets);
     const renderedComparable = buildComparableTextIndex(renderedText);
@@ -398,19 +399,9 @@ function getExpectedComparableOffset(rawComparable, renderedComparable, rendered
 }
 
 function findBestComparableOccurrence(haystack, needle, expectedIndex) {
-    let bestIndex = -1;
-    let bestDistance = Number.POSITIVE_INFINITY;
-    let index = haystack.indexOf(needle);
-
-    while (index !== -1) {
-        const distance = Math.abs(index - expectedIndex);
-        if (distance < bestDistance) {
-            bestIndex = index;
-            bestDistance = distance;
-        }
-
-        index = haystack.indexOf(needle, index + 1);
-    }
-
-    return bestIndex;
+    const before = haystack.lastIndexOf(needle, expectedIndex);
+    const after = haystack.indexOf(needle, expectedIndex);
+    if (before < 0) return after;
+    if (after < 0) return before;
+    return expectedIndex - before <= after - expectedIndex ? before : after;
 }
