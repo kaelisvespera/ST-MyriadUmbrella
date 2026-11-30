@@ -1,11 +1,16 @@
+import { getPresetManager } from '@sillytavern/scripts/preset-manager';
+import { PRESET_GROUP_EXTENSION_PATH } from './preset/constants.js';
+import { getObjectPath, setObjectPath } from './preset/util.js';
+import { installZeroPresetSaveBridge } from './preset/zero-groups.js';
 import { event_types, eventSource } from '@sillytavern/script';
-import { promptManager } from '@sillytavern/scripts/openai';
-import { applyPresetGroupDeletedCleanup, applyPresetGroupImportCleanup } from './preset/groupState.js';
+import { oai_settings, promptManager } from '@sillytavern/scripts/openai';
+import { applyPresetGroupDeletedCleanup, applyPresetGroupImportCleanup, applyPresetPromptGroupExtensionPayloadToMemory, resetPresetPromptGroupRuntimeState } from './preset/groupState.js';
 import { installPresetRenameSaveTracking, removePresetRenameSaveTracking } from './preset/renameSave.js';
 import { applyPresetSaveOptimization, applyPresetToggleOptimization } from './preset/saveToggle.js';
 import { configurePresetOptimizations, settings, setPresetGroupingEnabled } from './preset/state.js';
 import { applyPresetGrouping, rebuildPresetVuePromptListDraggable, refreshPresetVuePromptListControlsLayout, schedulePresetVuePromptListManagerSync } from './preset/vueList.js';
 
+let removeZeroBridge;
 const refresh = () => schedulePresetVuePromptListManagerSync(0);
 const hostEvents = [
     event_types.OAI_PRESET_CHANGED_AFTER,
@@ -43,6 +48,21 @@ export function enablePresetGrouping(config, saveDragLock) {
         return;
     }
 
+    removeZeroBridge = installZeroPresetSaveBridge(getPresetManager('openai'), {
+        getZeroState: () => globalThis.SillyTavern?.getContext?.()?.extensionSettings?.zero,
+        getGroupState: preset => getObjectPath(preset?.extensions, PRESET_GROUP_EXTENSION_PATH),
+        setGroupState(preset, groups) {
+            const extensions = structuredClone(preset.extensions ?? {});
+            setObjectPath(extensions, PRESET_GROUP_EXTENSION_PATH, groups);
+            return { ...preset, extensions };
+        },
+        afterSave(presetName, groupState) {
+            if (presetName !== oai_settings?.preset_settings_openai || !groupState) return;
+            applyPresetPromptGroupExtensionPayloadToMemory({ presetName, groupState });
+            resetPresetPromptGroupRuntimeState(presetName);
+            refresh();
+        },
+    });
     installPresetRenameSaveTracking();
     applyPresetGroupDeletedCleanup();
     applyPresetGroupImportCleanup();
@@ -55,6 +75,8 @@ export function enablePresetGrouping(config, saveDragLock) {
 export function disablePresetGrouping() {
     if (!settings.presetGroupingEnabled) return;
     setPresetGroupingEnabled(false);
+    removeZeroBridge?.();
+    removeZeroBridge = undefined;
     for (const event of hostEvents) eventSource.removeListener(event, refresh);
     applyPresetGrouping();
     removePresetRenameSaveTracking();
