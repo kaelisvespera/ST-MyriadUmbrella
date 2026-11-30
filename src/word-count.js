@@ -6,6 +6,7 @@ export function installWordCount() {
 
 // --- 全局常量与沙箱穿透 ---
 const LOG_PREFIX = '[字数统计]';
+let settingsMount;
 const PANEL_ID = 'word-count-settings-panel';
 const STORAGE_KEY = 'st_word_count_settings_v7';
 const DB_NAME = 'WordCountDB';
@@ -344,11 +345,11 @@ function renderRuleItem(rule, collapsed = false) {
             </div>
         </div>
         <div class="wc-rule-body" style="display: ${collapsed ? 'none' : 'flex'}; flex-direction: column; gap: 6px;">
-            <div style="display: flex; align-items: center; gap: 8px;"><label style="width: 60px; font-size: 0.85em; opacity: 0.8;">名称</label><input class="wc-rule-name text_pole" type="text" value="${htmlText(rule.name || '')}" placeholder="如: 正文" style="flex: 1; padding: 4px 8px;" /></div>
-            <div style="display: flex; align-items: center; gap: 8px;"><label style="width: 60px; font-size: 0.85em; opacity: 0.8;">模式</label><select class="wc-rule-mode text_pole" style="flex: 1; padding: 4px 8px;"><option value="include" ${isInclude ? 'selected' : ''}>正选 (统计标签内)</option><option value="exclude" ${!isInclude ? 'selected' : ''}>反选 (排除后统计)</option></select></div>
-            <div style="display: flex; align-items: center; gap: 8px;"><label style="width: 60px; font-size: 0.85em; opacity: 0.8;">标签</label><input class="wc-rule-tags text_pole" type="text" value="${htmlText(tagsStr)}" placeholder="多个用逗号分隔" style="flex: 1; padding: 4px 8px;" /></div>
-            <div style="display: flex; align-items: center; gap: 8px; padding-top: 4px; border-top: 1px dashed rgba(128,128,128,0.2);"><label style="width: 60px; font-size: 0.85em; opacity: 0.8;">范围</label><select class="wc-rule-scope text_pole" style="flex: 1; padding: 4px 8px;"><option value="all" ${rule.scope === 'all' ? 'selected' : ''}>全部内容</option><option value="before_tag" ${rule.scope === 'before_tag' ? 'selected' : ''}>某标签之前</option><option value="after_tag" ${rule.scope === 'after_tag' ? 'selected' : ''}>某标签之后</option></select></div>
-            <div class="wc-scope-tag-row" style="display: ${rule.scope !== 'all' ? 'flex' : 'none'}; align-items: center; gap: 8px;"><label style="width: 60px; font-size: 0.85em; opacity: 0.8;">范围标签</label><input class="wc-rule-scope-tag text_pole" type="text" value="${htmlText(rule.scopeTag || '')}" placeholder="如: think" style="flex: 1; padding: 4px 8px;" /></div>
+            <div style="display: flex; align-items: center; gap: 8px;"><label style="width: 60px; font-size: 0.85em; opacity: 0.8;">名称</label><input class="wc-rule-name text_pole" aria-label="名称" type="text" value="${htmlText(rule.name || '')}" placeholder="如: 正文" style="flex: 1; padding: 4px 8px;" /></div>
+            <div style="display: flex; align-items: center; gap: 8px;"><label style="width: 60px; font-size: 0.85em; opacity: 0.8;">模式</label><select class="wc-rule-mode text_pole" aria-label="模式" style="flex: 1; padding: 4px 8px;"><option value="include" ${isInclude ? 'selected' : ''}>正选 (统计标签内)</option><option value="exclude" ${!isInclude ? 'selected' : ''}>反选 (排除后统计)</option></select></div>
+            <div style="display: flex; align-items: center; gap: 8px;"><label style="width: 60px; font-size: 0.85em; opacity: 0.8;">标签</label><input class="wc-rule-tags text_pole" aria-label="标签" type="text" value="${htmlText(tagsStr)}" placeholder="多个用逗号分隔" style="flex: 1; padding: 4px 8px;" /></div>
+            <div style="display: flex; align-items: center; gap: 8px; padding-top: 4px; border-top: 1px dashed rgba(128,128,128,0.2);"><label style="width: 60px; font-size: 0.85em; opacity: 0.8;">范围</label><select class="wc-rule-scope text_pole" aria-label="范围" style="flex: 1; padding: 4px 8px;"><option value="all" ${rule.scope === 'all' ? 'selected' : ''}>全部内容</option><option value="before_tag" ${rule.scope === 'before_tag' ? 'selected' : ''}>某标签之前</option><option value="after_tag" ${rule.scope === 'after_tag' ? 'selected' : ''}>某标签之后</option></select></div>
+            <div class="wc-scope-tag-row" style="display: ${rule.scope !== 'all' ? 'flex' : 'none'}; align-items: center; gap: 8px;"><label style="width: 60px; font-size: 0.85em; opacity: 0.8;">范围标签</label><input class="wc-rule-scope-tag text_pole" aria-label="范围标签" type="text" value="${htmlText(rule.scopeTag || '')}" placeholder="如: think" style="flex: 1; padding: 4px 8px;" /></div>
         </div>
     </div>`;
 }
@@ -361,7 +362,7 @@ function renderRegexItem(regexItem, index) {
     return `
     <div class="wc-regex-item" data-index="${index}" style="display: flex; align-items: center; gap: 6px; margin-bottom: 6px; padding: 4px; border-radius: 4px; border: 1px solid ${isInvalid ? 'rgba(220,53,69,0.6)' : 'transparent'}; background: ${isInvalid ? 'rgba(220,53,69,0.1)' : 'transparent'};">
         <input type="checkbox" class="wc-regex-enabled" ${enabled ? 'checked' : ''} title="启用/禁用" style="cursor: pointer; width: 16px; height: 16px;" />
-        <input class="wc-regex-input text_pole" type="text" value="${htmlText(pattern)}" placeholder="正则表达式" style="flex: 1; padding: 4px 8px; font-family: monospace; font-size: 0.85em; opacity: ${enabled ? '1' : '0.5'};" />
+        <input class="wc-regex-input text_pole" aria-label="正则表达式" type="text" value="${htmlText(pattern)}" placeholder="正则表达式" style="flex: 1; padding: 4px 8px; font-family: monospace; font-size: 0.85em; opacity: ${enabled ? '1' : '0.5'};" />
         <i class="wc-regex-status fa-solid ${isInvalid ? 'fa-triangle-exclamation' : 'fa-check-circle'}" style="color: ${isInvalid ? '#dc3545' : '#28a745'}; opacity: ${pattern && pattern.trim() ? '0.8' : '0'};" title="${isInvalid ? htmlText(validation.error) : '正则有效'}"></i>
         <button class="wc-regex-delete" style="background: none; border: none; color: #999; cursor: pointer; padding: 4px 6px;" title="删除"><i class="fa-solid fa-xmark"></i></button>
     </div>`;
@@ -437,30 +438,25 @@ function renderPanel() {
 
     return `
     ${mobileStyles}
-    <div class="list-group-item list-group-item-dark" id="${PANEL_ID}-container" style="opacity: 1 !important; color: var(--smart-theme-body-color) !important;">
-        <div class="inline-drawer">
-            <div class="inline-drawer-toggle inline-drawer-header"><b><i class="fa-solid fa-calculator" style="margin-right: 8px; opacity: 0.7;"></i>楼层字数统计 v3</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div></div>
-            <div class="inline-drawer-content" style="padding: 12px;">
-                <div style="margin-bottom: 10px; font-size: 0.8em; opacity: 0.6;">✨ 英文按单词计数 | 中文按字符计数</div>
-
-                <div style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; padding: 8px; background: rgba(100,149,237,0.1); border-radius: 6px;">
-                    <div style="display: flex; align-items: center; gap: 8px;">
+    <div class="wc-settings" id="${PANEL_ID}-container">
+        <p class="wc-hint">中文按字计数，英文按单词计数。</p>
+                <div class="wc-options">
+                    <label class="wc-option" for="wc-debug-mode">
                         <input type="checkbox" id="wc-debug-mode" ${debugChecked} style="cursor: pointer;" />
-                        <label for="wc-debug-mode" style="font-size: 0.85em; cursor: pointer;"><i class="fa-solid fa-bug" style="margin-right: 4px;"></i>调试模式</label>
-                        <span style="font-size: 0.75em; opacity: 0.6;">- 显示匹配内容预览和分类明细</span>
-                    </div>
-                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <span>显示统计明细<small>预览规则匹配到的内容</small></span>
+                    </label>
+                    <label class="wc-option" for="wc-include-punctuation">
                         <input type="checkbox" id="wc-include-punctuation" ${punctuationChecked} style="cursor: pointer;" />
-                        <label for="wc-include-punctuation" style="font-size: 0.85em; cursor: pointer;"><i class="fa-solid fa-ellipsis" style="margin-right: 4px;"></i>统计标点</label>
-                        <span style="font-size: 0.75em; opacity: 0.6;">- 字数包含标点符号</span>
-                    </div>
+                        <span>计入标点</span>
+                    </label>
                 </div>
 
+                <h4>统计规则</h4>
                 ${collapseAllBtn}
                 <div id="wc-rules-container">${rulesHtml}</div>
                 <div style="display: flex; gap: 6px; margin-top: 8px; margin-bottom: 12px;"><button id="wc-add-rule-btn" class="menu_button" style="flex: 1; padding: 6px;"><i class="fa-solid fa-plus" style="margin-right: 6px; opacity: 0.7;"></i>添加规则</button></div>
 
-                <details style="margin-top: 12px; background: rgba(128,128,128,0.05); border-radius: 6px; padding: 8px;">
+                <details class="wc-exclusions">
                     <summary style="cursor: pointer; font-size: 0.9em; opacity: 0.8; margin-bottom: 8px;"><i class="fa-solid fa-filter" style="margin-right: 6px;"></i>全局排除设置</summary>
                     <div style="padding: 8px 0;">
                         <div style="font-size: 0.8em; opacity: 0.6; margin-bottom: 6px;">预置排除：</div>
@@ -470,36 +466,32 @@ function renderPanel() {
                         <button id="wc-add-regex-btn" class="menu_button" style="width: 100%; padding: 4px; font-size: 0.85em; margin-top: 4px;"><i class="fa-solid fa-plus" style="margin-right: 4px;"></i>添加正则</button>
                     </div>
                 </details>
-                <div style="display: flex; gap: 6px; margin-top: 12px;"><button id="wc-save-btn" class="menu_button" style="flex: 1; padding: ${mobile ? '12px' : '8px'}; background: var(--smart-theme-accent-color); font-size: ${mobile ? '1em' : 'inherit'}; -webkit-tap-highlight-color: transparent;"><i class="fa-solid fa-check" style="margin-right: 6px;"></i>保存设置</button></div>
-            </div>
-        </div>
+                <div style="display: flex; gap: 6px; margin-top: 12px;"><button id="wc-save-btn" class="menu_button" style="flex: 1; padding: ${mobile ? '12px' : '8px'}; font-size: ${mobile ? '1em' : 'inherit'}; -webkit-tap-highlight-color: transparent;"><i class="fa-solid fa-check" style="margin-right: 6px;"></i>保存设置</button></div>
     </div>`;
 }
 
 function updateRegexCount() {
-    const $panel = $parent(`#${PANEL_ID}-container`);
+    const $panel = panelElement();
     const total = $panel.find('.wc-regex-item').length;
     const enabled = $panel.find('.wc-regex-enabled:checked').length;
     $panel.find('#wc-regex-count').text(`${enabled}/${total} 启用`);
 }
 
-async function showPanel() {
-    let $panelContainer = $parent(`#${PANEL_ID}`);
-    if ($panelContainer.length === 0) {
-        const $extSettings = $parent('#extensions_settings');
-        if ($extSettings.length) { $extSettings.append(`<div id='${PANEL_ID}'></div>`); $panelContainer = $parent(`#${PANEL_ID}`); }
-    }
-    if (!disposed && $panelContainer.length && $panelContainer.html().trim() === '') {
-        // 异步加载设置后再渲染面板
-        await loadSettingsAsync();
-        $panelContainer.html(renderPanel());
-        bindPanelEvents();
-    }
+const panelElement = () => $parent(settingsMount?.querySelector('#' + PANEL_ID + '-container') ?? []);
+
+async function mountSettings(target) {
+    if (settingsMount === target && target.hasChildNodes()) return;
+    settingsMount = target;
+    target.textContent = '正在读取统计设置…';
+    await ready;
+    if (disposed || !target.isConnected || settingsMount !== target) return;
+    target.innerHTML = renderPanel();
+    bindPanelEvents();
 }
 
 // 从面板DOM收集当前设置
 function collectSettingsFromPanel() {
-    const $panel = $parent(`#${PANEL_ID}-container`);
+    const $panel = panelElement();
     if (!$panel || !$panel.length) {
         return null;
     }
@@ -572,7 +564,7 @@ function bindNativeClick(element, handler) {
 }
 
 function bindPanelEvents() {
-    const $panel = $parent(`#${PANEL_ID}-container`);
+    const $panel = panelElement();
     const mobile = isMobile();
 
     // 折叠/展开全部按钮
@@ -768,7 +760,7 @@ function bindDragEvents($item) {
         draggedItem = null;
         dragPlaceholder = null;
 
-        $parent('.wc-rule-item').css('border-top', '').css('border-bottom', '');
+        panelElement().find('.wc-rule-item').css('border-top', '').css('border-bottom', '');
     });
 
     itemEl.addEventListener('dragover', function (e) {
@@ -876,7 +868,7 @@ function bindMobileDragEvents($item) {
         const touch = e.touches[0];
         const currentY = touch.clientY;
 
-        const $container = $parent('#wc-rules-container');
+        const $container = panelElement().find('#wc-rules-container');
         const $rules = $container.find('.wc-rule-item');
 
         $container.find('.wc-touch-placeholder').remove();
@@ -905,7 +897,7 @@ function bindMobileDragEvents($item) {
         clearTimeout(longPressTimer);
 
         if (isDragging && touchDraggedItem) {
-            const $container = $parent('#wc-rules-container');
+            const $container = panelElement().find('#wc-rules-container');
             const $placeholder = $container.find('.wc-touch-placeholder');
 
             if ($placeholder.length) {
@@ -1256,11 +1248,13 @@ function mainLogic() {
 }
 
 const stop = mainLogic();
-void loadSettingsAsync().then(() => { if (!disposed) return showPanel(); });
-return () => {
+const ready = loadSettingsAsync();
+const dispose = () => {
     disposed = true;
     stop();
-    document.getElementById(PANEL_ID)?.remove();
+    settingsMount?.replaceChildren();
+    settingsMount = null;
     dbInstance?.close();
 };
+return Object.assign(dispose, { mountSettings });
 }

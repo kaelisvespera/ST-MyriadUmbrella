@@ -1,11 +1,23 @@
+const STORAGE_KEY = '[酒馆]酒馆助手脚本-下拉选项框美化';
+
+export function getDropdownTheme(configured) {
+    if (['st', 'day', 'night'].includes(configured)) return configured;
+    try {
+        const stored = JSON.parse(localStorage.getItem(STORAGE_KEY))?.settings?.darkMode;
+        if (typeof stored === 'boolean') return stored ? 'night' : 'day';
+        const legacy = localStorage.getItem('gr-dark-mode');
+        if (legacy !== null) return legacy === 'true' ? 'night' : 'day';
+    } catch {}
+    return 'st';
+}
+
 // Adapted with permission from uhhhh15/select @ 1847659cd2f5969e262c9554a19ad578b2186585.
-export function installDropdownBeautify() {
+export function installDropdownBeautify(mode) {
     "use strict";
 
     // --- 1. 配置与全局常量 ---
     const SCRIPT_NAME = '[下拉选项框美化]';
     const CONTAINER_ID = 'gr-global-dropdown-container';
-    const STORAGE_KEY = '[酒馆]酒馆助手脚本-下拉选项框美化';
 
     // 统一存储管理
     const Storage = {
@@ -99,9 +111,6 @@ export function installDropdownBeautify() {
     const worldInfoCache = { options: [] };
     let isWorldInfoCachePopulated = false;
     let entriesListObserver = null;
-
-    // 主题状态
-    let isDarkMode = Storage.getSetting('darkMode', false);
 
     // 滚动监听器清理队列
     let activeScrollListeners = [];
@@ -348,6 +357,16 @@ export function installDropdownBeautify() {
         .gr-option.has-pin { padding-right: 26px !important; }
         .gr-filter-toggle { border: 1px dashed #42a5f5 !important; background-color: #f8fbff !important; text-align: center; }
         body.st-tools-dropdown-dark .gr-filter-toggle { border: 1px dashed rgba(216, 168, 231, 0.6) !important; background-color: rgba(216, 168, 231, 0.1) !important; }
+        /* A defined, opaque surface keeps wallpaper and underlying text out of the list. */
+        body.st-tools-dropdown-st { --gr-surface: var(--st-home-surface,#272829); --gr-ink: var(--st-home-ink,#eee); --gr-border: color-mix(in srgb,var(--gr-ink) 18%,var(--gr-surface)); --gr-hover: color-mix(in srgb,var(--gr-ink) 9%,var(--gr-surface)); --gr-selected: color-mix(in srgb,var(--gr-ink) 17%,var(--gr-surface)); }
+        body.st-tools-dropdown-st :is(.gr-options,.gr-search-box,.gr-container-enhanced.drop-up .gr-search-box,.gr-select2-display) { background:var(--gr-surface)!important;color:var(--gr-ink)!important;border-color:var(--gr-border)!important }
+        body.st-tools-dropdown-st .gr-options :is(input:not([type]),input[type=text],textarea) { background:var(--gr-hover)!important;color:var(--gr-ink)!important;border-color:var(--gr-border)!important;caret-color:var(--gr-ink) }
+        body.st-tools-dropdown-st :is(.gr-option,.gr-select2-chip) { color:var(--gr-ink)!important }
+        body.st-tools-dropdown-st .gr-option:hover { background:var(--gr-hover)!important }
+        body.st-tools-dropdown-st :is(.gr-option.selected,.gr-select2-chip) { background:var(--gr-selected)!important }
+        body.st-tools-dropdown-st :is(.gr-group-label,.gr-no-results,.gr-select2-placeholder), body.st-tools-dropdown-st .gr-search-input::placeholder { color:color-mix(in srgb,var(--gr-ink) 70%,var(--gr-surface)) }
+        body.st-tools-dropdown-st .gr-select2-display.gr-display-focus { border-color:var(--gr-ink)!important }
+        body.st-tools-dropdown-st .gr-option:hover::before { background:var(--gr-ink) }
         /* 【世界书多选框去重】这个位置最多会同时挤三个框：
            1) 本脚本的 .gr-select2-display
            2) ST-BaiBai-Tools（世界书列表优化）插入的 .bai-bai-wi-global-selector-display
@@ -408,11 +427,10 @@ export function installDropdownBeautify() {
         targetDoc().querySelectorAll('.gr-select2-display.gr-display-focus').forEach(el => el.classList.remove('gr-display-focus'));
     }
 
-    function toggleTheme() {
-        isDarkMode = !isDarkMode;
-        Storage.setSetting('darkMode', isDarkMode);
-        if (isDarkMode) targetDoc().body.classList.add('st-tools-dropdown-dark');
-        else targetDoc().body.classList.remove('st-tools-dropdown-dark');
+    function setTheme(value) {
+        const theme = getDropdownTheme(value);
+        targetDoc().body.classList.toggle('st-tools-dropdown-dark', theme === 'night');
+        targetDoc().body.classList.toggle('st-tools-dropdown-st', theme === 'st');
     }
 
     // --- 3.5 select2 多选显示区域替换 ---
@@ -605,23 +623,6 @@ export function installDropdownBeautify() {
         const optionsContainer = targetDoc().createElement('div');
         optionsContainer.className = 'gr-options-container';
 
-        // 1. 主题切换选项（隐藏状态）
-        const themeToggleOption = targetDoc().createElement('div');
-        themeToggleOption.className = 'gr-option gr-theme-toggle';
-        themeToggleOption.style.display = 'none';
-        themeToggleOption.textContent = isDarkMode ? '切换到白天主题' : '切换到黑夜主题';
-        const handleThemeToggle = (e) => {
-            e.preventDefault(); e.stopPropagation();
-            toggleTheme();
-            themeToggleOption.textContent = isDarkMode ? '切换到白天主题' : '切换到黑夜主题';
-            themeToggleOption.style.display = 'none';
-            searchInput.value = '';
-            performSearch('');
-        };
-        themeToggleOption.addEventListener('mousedown', (e) => { if (e.button === 0) handleThemeToggle(e); });
-        themeToggleOption.addEventListener('touchend', (e) => { if (!isTouchScrolling) handleThemeToggle(e); });
-        optionsContainer.appendChild(themeToggleOption);
-
         // 2. 预设管理器过滤切换选项（隐藏状态）
         let filterToggleOption = null;
         if (isPresetManagerSelect) {
@@ -655,7 +656,6 @@ export function installDropdownBeautify() {
         sortToggleOption.addEventListener('touchend', (e) => { if (!isTouchScrolling) handleSortToggle(e); });
         optionsContainer.appendChild(sortToggleOption);
 
-        const THEME_CMD = '/切换主题';
         const performSearch = debounce((originalSearchTerm) => {
             const searchTerm = originalSearchTerm.toLowerCase();
             let hasVisible = false;
@@ -663,7 +663,7 @@ export function installDropdownBeautify() {
             const groups = optionsContainer.querySelectorAll('.gr-group-label');
             groups.forEach(g => g.dataset.hasVisibleChild = 'false');
 
-            optionsContainer.querySelectorAll('.gr-option:not(.gr-theme-toggle):not(.gr-filter-toggle):not(.gr-create-new-option)').forEach(option => {
+            optionsContainer.querySelectorAll('.gr-option:not(.gr-filter-toggle):not(.gr-create-new-option)').forEach(option => {
                 const isVisible = option.textContent.toLowerCase().includes(searchTerm);
                 option.classList.toggle('hidden', !isVisible);
                 if (isVisible) {
@@ -717,10 +717,6 @@ export function installDropdownBeautify() {
             }
 
             // 命令触发器
-            if (searchTerm.length > 0 && THEME_CMD.startsWith(searchTerm)) {
-                themeToggleOption.style.display = ''; hasVisible = true;
-            } else { themeToggleOption.style.display = 'none'; }
-
             if (filterToggleOption) {
                 if (searchTerm.length > 0 && ('/过滤'.startsWith(searchTerm) || '/取消过滤'.startsWith(searchTerm))) {
                     filterToggleOption.style.display = ''; hasVisible = true;
@@ -1354,7 +1350,7 @@ export function installDropdownBeautify() {
         styleSheet.setAttribute('data-gr-dropdown-style', '1');
         styleSheet.innerText = customStyles;
         targetDoc().head.appendChild(styleSheet);
-        if (isDarkMode) targetDoc().body.classList.add('st-tools-dropdown-dark');
+        setTheme(mode);
 
         // 下一次重跑时会调用它：注销监听、关闭面板、移除样式
         parentWin[INSTANCE_FLAG] = () => {
@@ -1364,7 +1360,7 @@ export function installDropdownBeautify() {
             pinRenameDisposers.length = 0;
             try { closeDropdown(); } catch (e) { }
             for (const state of replacedSelect2Displays.values()) state.dispose();
-            targetDoc().body.classList.remove('st-tools-dropdown-dark');
+            targetDoc().body.classList.remove('st-tools-dropdown-dark', 'st-tools-dropdown-st');
             try { if (entriesListObserver) { entriesListObserver.disconnect(); entriesListObserver = null; } } catch (e) { }
             if (styleSheet && styleSheet.parentElement) styleSheet.remove();
             targetDoc().querySelectorAll('style[data-gr-dropdown-style]').forEach(el => el.remove());
@@ -1524,5 +1520,5 @@ export function installDropdownBeautify() {
     }
 
     initialize();
-    return window[INSTANCE_FLAG];
+    return Object.assign(window[INSTANCE_FLAG], { setTheme });
 }

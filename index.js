@@ -36,7 +36,7 @@ let cleanupDetailsCollapse = null;
 let cleanupReplyLocation = null;
 
 const optionalTools = {
-    dropdownBeautify: installDropdownBeautify,
+    dropdownBeautify: config => installDropdownBeautify(config.dropdownTheme),
     recentChatGroups: installRecentChatGroups,
     wordCount: installWordCount,
     lorebookEmbed: installLorebookEmbed,
@@ -46,12 +46,13 @@ const activeTools = new Map();
 function apply() {
     const config = readConfig();
     for (const [name, install] of Object.entries(optionalTools)) {
-        if (config[name] && !activeTools.has(name)) activeTools.set(name, install());
+        if (config[name] && !activeTools.has(name)) activeTools.set(name, install(config));
         if (!config[name] && activeTools.has(name)) {
             activeTools.get(name)?.();
             activeTools.delete(name);
         }
     }
+    activeTools.get('dropdownBeautify')?.setTheme?.(config.dropdownTheme);
     if (floatingPositions && !config.floatingPositions) { floatingPositions.destroy(); floatingPositions = null; }
     if (config.floatingPositions && !floatingPositions) floatingPositions = installFloatingPositions();
     if (dock && !config.dock) { dock.destroy(); dock = null; }
@@ -80,6 +81,7 @@ function init() {
     cleanupTheme = installTheme(() => home?.refreshTheme());
     home = installHome({
         apply,
+        mountWordCount: target => activeTools.get('wordCount')?.mountSettings?.(target),
         manageDock: () => dock ? dock.manage() : notify('先勾选“悬浮球收纳”，再管理收纳。'),
         addDock: () => dock ? dock.pick() : notify('先勾选“悬浮球收纳”，再点选添加。'),
         revealDock: () => dock ? dock.reveal() : notify('先勾选“悬浮球收纳”，再显示收纳球。'),

@@ -52,6 +52,19 @@ export const homeCss = `
     .toolbox .tool-notice label{flex:1 1 auto;margin:0;min-height:0}
     .toolbox :is(button,select){min-height:36px;max-width:100%;padding:4px 8px;border:1px solid var(--tool-line);border-radius:6px;background:var(--tt-surface);color:var(--tt-ink);font-size:12px}
     .toolbox :is(button,select):focus-visible{outline-color:var(--tt-ink);outline-offset:1px}
+    .toolbox .tool-disclosure>summary{cursor:pointer;min-height:44px;padding:11px;line-height:22px}
+    .toolbox .wc-settings{padding:0 11px 11px;font-size:13px;min-width:0}
+    .toolbox .wc-settings h4{font-size:13px;margin:12px 0 6px}
+    .toolbox .wc-hint{color:var(--tool-soft);font-size:12px;margin:0 0 8px}
+    .toolbox .wc-options,.toolbox .wc-exclusions{border:1px solid var(--tool-line);border-radius:8px;background:var(--tt-surface);padding:6px 9px}
+    .toolbox .wc-option{cursor:pointer;gap:10px;min-height:38px}
+    .toolbox .wc-exclusions{margin-top:10px}
+    .toolbox .wc-exclusions>summary{cursor:pointer;min-height:36px;padding:6px 0}
+    .toolbox .wc-settings .text_pole{min-width:0;max-width:100%;min-height:36px;background:var(--tt-surface);color:var(--tt-ink);border:1px solid var(--tool-line);border-radius:6px}
+    .toolbox .wc-settings input[type=checkbox]{width:32px!important;height:18px!important;flex:none}
+    .toolbox .wc-rule-name-display{min-width:0;overflow-wrap:anywhere}
+    .toolbox .wc-rule-mode-display{flex:none;white-space:nowrap}
+    .toolbox .wc-settings #wc-save-btn{background:var(--tt-ink);color:var(--tt-surface);font-weight:650}
     .toolbox button:hover{background:var(--tool-fill)}
     .tools-heading{margin:0;font-size:17px;font-weight:680;line-height:1.3}
     :host(.tools-active){z-index:2147483646}
