@@ -37,6 +37,19 @@ test('outside dismissal requires a plain complete outside click and respects chi
   dispose(); assert.equal(target.listeners.size, 0);
 });
 
+test('home navigation consumes a backdrop tap instead of activating the underlying action', () => {
+  const target = new Target(), panel = {};
+  let backs = 0, prevented = 0, intercepted = 0;
+  const underlying = { matches: selector => selector === 'button' };
+  layout.bindOutsideClose({ target, panel, consume: true, close: () => backs++ });
+  for (const type of ['pointerdown', 'pointerup', 'click']) target.emit(type, {
+    composedPath: () => [underlying, target],
+    preventDefault: () => prevented++,
+    stopImmediatePropagation: () => intercepted++,
+  });
+  assert.deepEqual([backs, prevented, intercepted], [1, 1, 1]);
+});
+
 test('native dialog backdrop uses coordinates so dialog padding remains internal', () => {
   const target = new Target(); target.getBoundingClientRect = () => rect(30, 40, 300, 500);
   let closes = 0;
@@ -197,7 +210,7 @@ test('home Escape belongs to its own window and leaves foreign dialogs and menus
   const end = source.indexOf("        root.addEventListener('keydown', escape)", start);
   const host = {}, panel = { getRootNode: () => ({ host }) };
   const doc = {}; let closes = 0;
-  const escape = new Function('host', 'dialog', 'document', 'close', 'getComputedStyle', 'isForeignWindow',
+  const escape = new Function('host', 'dialog', 'document', 'handleBack', 'getComputedStyle', 'isForeignWindow',
     source.slice(start, end) + ';return escape;')(host, panel, doc, () => closes++, () => ({ position: 'fixed' }), layout.isForeignWindow);
   for (const selector of ['dialog', 'select', '[role~="menu"]', '[role~="listbox"]', '[role~="combobox"]']) {
     const popup = { matches: selectors => selectors.split(',').map(value => value.trim()).includes(selector === 'input[list]' ? 'input' : selector) };
@@ -205,7 +218,7 @@ test('home Escape belongs to its own window and leaves foreign dialogs and menus
     assert.equal(closes, 0, selector);
   }
   escape({ key: 'Escape', composedPath: () => [panel, doc], preventDefault() {} });
-  assert.equal(closes, 1, 'Escape in the home still closes it');
+  assert.equal(closes, 1, 'Escape in the home uses its back action');
 });
 
 

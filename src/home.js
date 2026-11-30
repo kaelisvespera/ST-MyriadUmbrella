@@ -1,4 +1,4 @@
-import { createHomeWindow, bindOutsideClose, isForeignWindow, isCompactHome } from './home-window.js';
+import { createHomeWindow, bindOutsideClose, isForeignWindow } from './home-window.js';
 import { shadowHost } from './ui.js';
 import { homeCss } from './home-style.js';
 import { mountLibrary } from './library.js';
@@ -12,6 +12,7 @@ export function installHome(actions) {
     let host = null;
     let dialog = null;
     let library = null;
+    let toolbox = null;
     let disposeWindow = null;
     let unbindOutsideClose = null;
     let unbindEscape = null;
@@ -20,8 +21,16 @@ export function installHome(actions) {
         disposeWindow?.(); disposeWindow = null;
         unbindOutsideClose?.(); unbindOutsideClose = null;
         unbindEscape?.(); unbindEscape = null;
-        dialog?.close(); library?.destroy(); library = null;
+        dialog?.close(); library?.destroy(); library = null; toolbox = null;
         host?.remove(); host = null; dialog = null;
+    }
+
+    function handleBack() {
+        if (!dialog?.open) return false;
+        if (dialog.querySelector('#char-view:not([hidden])') && library?.handleBack()) return true;
+        if (dialog.querySelector('#tools-view:not([hidden])') && toolbox?.handleBack()) return true;
+        close();
+        return true;
     }
 
     function open() {
@@ -44,7 +53,7 @@ export function installHome(actions) {
         const toolsHeading = root.querySelector('.tools-heading');
         library = mountLibrary(char, body, root.querySelector('.home-search'), layouts);
         const outside = action => () => { close(); action(); };
-        const toolbox = mountToolbox(tools, { ...actions, manageDock: outside(actions.manageDock), addDock: outside(actions.addDock),
+        toolbox = mountToolbox(tools, { ...actions, manageDock: outside(actions.manageDock), addDock: outside(actions.addDock),
             revealDock: outside(actions.revealDock) });
         const scroll = { char: 0, tools: 0 };
         let active = 'char';
@@ -60,13 +69,14 @@ export function installHome(actions) {
         });
         root.querySelector('[data-close]').addEventListener('click', close);
         root.addEventListener('keydown', event => event.stopPropagation());
-        dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
+        dialog.addEventListener('cancel', event => { event.preventDefault(); handleBack(); });
         disposeWindow = createHomeWindow(dialog);
-        unbindOutsideClose = bindOutsideClose({ target: document, panel: dialog, close, canClose: () => isCompactHome() && !document.querySelector('#st-tools-editor') });
+        unbindOutsideClose = bindOutsideClose({ target: document, panel: dialog, close: handleBack, consume: true,
+            canClose: () => !document.querySelector('#st-tools-editor') });
         const escape = event => {
             if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
             if (isForeignWindow(event, dialog)) return;
-            event.preventDefault(); close();
+            event.preventDefault(); handleBack();
         };
         root.addEventListener('keydown', escape);
         document.addEventListener('keydown', escape);
@@ -77,12 +87,7 @@ export function installHome(actions) {
     }
     const removeWand = installWandEntry(open);
     return {
-        handleBack() {
-            if (!dialog?.open) return false;
-            if (dialog.querySelector('#char-view:not([hidden])') && library?.handleBack()) return true;
-            close();
-            return true;
-        },
+        handleBack,
         refreshTheme() { library?.refreshTheme(); },
         destroy() { close(); removeWand(); document.fonts.delete(monthFont); },
     };

@@ -152,5 +152,16 @@ export function mountToolbox(root, { apply, manageDock, addDock, revealDock, mou
             notify(error.name === 'QuickReplyRenameError' || !globalThis.quickReplyApi ? error.message : '更改 QR 显示失败，请重试。', 'warning');
         } finally { refresh(); for (const input of replies) input.disabled = false; }
     });
-    return { refresh };
+    return {
+        refresh,
+        handleBack() {
+            if (!wordActions.open || wordActions.hidden) return false;
+            const child = wordPanel.querySelector('details[open]');
+            const expanded = wordPanel.querySelector('.wc-toggle-rule[aria-expanded="true"]');
+            if (child) child.open = false;
+            else if (expanded) expanded.click();
+            else wordActions.open = false;
+            return true;
+        },
+    };
 }

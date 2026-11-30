@@ -21,7 +21,7 @@ export function isForeignWindow(event, panel) {
 }
 
 // down/up 两端均在外侧才关闭，拖选、滚动、取消的手势不转换成关闭。
-export function bindOutsideClose({ target, panel, close, canClose = () => true, nativeDialog = false }) {
+export function bindOutsideClose({ target, panel, close, canClose = () => true, nativeDialog = false, consume = false }) {
   let gesture = null;
   const outside = event => {
     if (nativeDialog) {
@@ -59,8 +59,8 @@ export function bindOutsideClose({ target, panel, close, canClose = () => true, 
     const dismiss = gesture?.up && !gesture.moved && canClose();
     reset();
     if (dismiss) {
-      // Only suppress a touch-adjusted click sent back into our own panel.
-      if (nativeDialog || event.composedPath?.().includes(panel)) {
+      // Backdrop gestures owned by the panel must not activate what is behind it.
+      if (consume || nativeDialog || event.composedPath?.().includes(panel)) {
         event.preventDefault?.();
         event.stopImmediatePropagation?.();
       }
