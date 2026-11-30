@@ -4,7 +4,7 @@ import { editDialog } from './ui.js';
 import { COLLAPSE_CONTROL } from './details-collapse.js';
 import { mapRenderedMessageOffsetToRawOffset, estimateRawCaretOffsetByRenderedRatio } from './baibai-floor-caret.js';
 
-const FLOOR_HOLD_MS = 5000;
+const FLOOR_HOLD_MS = 3000;
 const FLOOR_HOLD_MOVE = 15;
 const FLOOR_PRESS = 'st-tools-floor-press';
 const NATIVE_EDIT = '#curEditTextarea,.reasoning_edit_textarea';
@@ -114,6 +114,68 @@ function restoreDetails(row, states) {
     }
 }
 
+function floorAnchor(body, target) {
+    const block = target.closest(BLOCKS);
+    const blocks = Array.from(body.querySelectorAll(BLOCKS));
+    const i = blocks.indexOf(block);
+    return { i, count: blocks.length, text: i < 0 ? '' : block.textContent.trim(), top: (i < 0 ? body : block).getBoundingClientRect().top };
+}
+
+function findFloorAnchor(body, anchor) {
+    const blocks = Array.from(body.querySelectorAll(BLOCKS));
+    if (anchor.i < 0) return body;
+    const fallback = blocks[Math.min(anchor.i, blocks.length - 1)] ?? body;
+    if (blocks.length === anchor.count || !anchor.text) return fallback;
+    const matches = blocks.filter(block => block.textContent.trim() === anchor.text);
+    return matches.length === 1 ? matches[0] : fallback;
+}
+
+function restoreFloorAfterEdit(chat, row, body, target, currentRow, openEditor, scrollTo) {
+    const anchor = floorAnchor(body, target);
+    const offset = anchor.top - chat.getBoundingClientRect().top;
+    const details = detailsState(body);
+    openEditor();
+    const editor = row.querySelector('#curEditTextarea');
+    if (!editor) return { editor: null, stop() {} };
+
+    const viewport = window.visualViewport;
+    const userEvents = ['pointerdown', 'touchmove', 'wheel'];
+    let frame = 0, timer = 0, finished = false;
+    function stop() {
+        observer.disconnect();
+        for (const type of userEvents) window.removeEventListener(type, stop, true);
+        viewport?.removeEventListener('resize', schedule);
+        cancelAnimationFrame(frame);
+        clearTimeout(timer);
+    }
+    function restore() {
+        frame = 0;
+        const updated = currentRow();
+        const content = updated?.querySelector('.mes_text');
+        if (!content || updated.querySelector('#curEditTextarea')) return;
+        restoreDetails(updated, details);
+        const block = findFloorAnchor(content, anchor);
+        const delta = block.getBoundingClientRect().top - chat.getBoundingClientRect().top - offset;
+        if (Math.abs(delta) > 1) scrollTo(chat.scrollTop + delta);
+    }
+    function schedule() {
+        if (!frame) frame = requestAnimationFrame(restore);
+    }
+    const observer = new MutationObserver(() => {
+        if (editor.isConnected && currentRow()?.contains(editor)) return;
+        if (!currentRow()) { stop(); return; }
+        if (!finished) {
+            finished = true;
+            for (const type of userEvents) window.addEventListener(type, stop, true);
+            viewport?.addEventListener('resize', schedule);
+            timer = setTimeout(() => { restore(); stop(); }, 500);
+        }
+        schedule();
+    });
+    observer.observe(chat, { childList: true, subtree: true });
+    return { editor, stop };
+}
+
 function watchRenderedMessage(chat, row, currentRow, restore) {
     let saved = false;
     let timeout;
@@ -166,7 +228,7 @@ export function installEditor(readConfig) {
 
     const { eventSource, eventTypes } = getHost();
     let revision = 0;
-    const onChatChange = () => { revision++; cancel(); stopFloorHold(); };
+    const onChatChange = () => { revision++; cancel(); stopFloorHold(); floorReturn?.stop(); };
     eventSource.on(eventTypes.CHAT_CHANGED, onChatChange);
 
     let editing = false;
@@ -177,6 +239,7 @@ export function installEditor(readConfig) {
     let lastTouchAt = -Infinity;
     let mouseSelection = null;
     let floorHold;
+    let floorReturn;
 
     // Port the original native pencil route, not a second save implementation.
     const editFloor = (target, body, caret) => {
@@ -203,10 +266,25 @@ export function installEditor(readConfig) {
                 ?? estimateRawCaretOffsetByRenderedRatio(raw, visible, at);
         }
         window.getSelection()?.removeAllRanges();
-        pencil.click();
-        // TT and ST set the normal inline editor's caret during the pencil click.
-        // Move it once, after that setup, without refocusing or fighting keyboard input.
-        const editor = row.querySelector('#curEditTextarea');
+        const originalRevision = revision;
+        const id = context.getCurrentChatId?.();
+        const swipe = message.swipe_id;
+        const currentRow = () => {
+            const current = getHost();
+            if (disposed || revision !== originalRevision || current.chat !== context.chat || current.chat[index] !== message
+                || current.getCurrentChatId?.() !== id || message.swipe_id !== swipe) return null;
+            return chat.querySelector('.mes[mesid="' + index + '"]');
+        };
+        floorReturn?.stop();
+        const caretNode = caret?.startContainer;
+        const caretElement = caretNode instanceof Element ? caretNode : caretNode?.parentElement;
+        const anchorTarget = body.contains(caretElement) ? caretElement : target;
+        floorReturn = restoreFloorAfterEdit(chat, row, body, anchorTarget, currentRow, () => pencil.click(), top => {
+            if (typeof context.scrollChatSurfaceTo === 'function') context.scrollChatSurfaceTo({ top, behavior: 'instant' });
+            else chat.scrollTop = top;
+        });
+        // Let the native editor own focus, then move the caret once.
+        const { editor } = floorReturn;
         if (Number.isInteger(offset) && editor instanceof HTMLTextAreaElement) {
             // Textarea values normalize newlines; the raw message can use CRLF.
             const normalizeNewlines = text => text.replace(/\r\n?/g, '\n');
@@ -431,6 +509,7 @@ export function installEditor(readConfig) {
         for (const [name, handler] of Object.entries(floorWindowBindings)) window.removeEventListener(name, handler, true);
         eventSource.removeListener(eventTypes.CHAT_CHANGED, onChatChange);
         stopFloorHold();
+        floorReturn?.stop();
         style.remove();
         cancel();
     };
