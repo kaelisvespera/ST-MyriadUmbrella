@@ -61,24 +61,29 @@ export const homeCss = `
     .toolbox .tool-disclosure>summary{padding:0 8px;font-size:13px}
     .toolbox .tool-disclosure>summary>span,.toolbox .wc-chevron{width:7px;height:7px;flex:none;margin-inline:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);opacity:.7}
     .toolbox .tool-disclosure[open]>summary>span,.toolbox .wc-exclusions[open]>summary .wc-chevron,.toolbox .wc-toggle-rule[aria-expanded=true] .wc-chevron{transform:rotate(225deg)}
-    .toolbox .wc-settings{display:grid;gap:8px;padding:0 8px 9px;font-size:13px;min-width:0}
-    .toolbox .wc-options,.toolbox #wc-rules-container:not(:empty){padding:0 5px;border-bottom:1px solid var(--tool-line)}
+    .toolbox .wc-settings{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:0 8px 9px;font-size:13px;min-width:0}
+    .toolbox .wc-options,.toolbox #wc-rules-container:not(:empty){padding:0 5px}
+    .toolbox .wc-options{border-bottom:1px solid var(--tool-line)}
     .toolbox .wc-option{justify-content:space-between;cursor:pointer;min-height:39px}
     .toolbox .wc-options .wc-option+.wc-option,.toolbox .wc-rule-item+.wc-rule-item{border-top:1px solid var(--tool-line)}
-    .toolbox .wc-section-title{display:flex;justify-content:space-between;align-items:center;gap:7px}
+    .toolbox .wc-section-title{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:7px}
     .toolbox .wc-section-title h4{margin:0;font-size:13px}
     .toolbox :is(#wc-add-rule-btn,#wc-add-regex-btn){background:none;border:0;min-height:36px}
     .toolbox .wc-rule-header{display:flex;align-items:center;gap:5px;min-height:47px}
     .toolbox .wc-drag-handle{display:grid;place-items:center;padding:4px;min-width:23px;min-height:38px;color:var(--tool-soft);cursor:grab;touch-action:none}
-    .toolbox .wc-toggle-rule{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;flex:1;min-width:0;text-align:left;line-height:1.12;padding:5px 1px;background:none;border:0}
+    .toolbox .wc-toggle-rule{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;flex:1;min-width:0;text-align:left;line-height:1.12;padding:5px 1px;background:none;border:0;user-select:none;-webkit-tap-highlight-color:transparent}
     .toolbox .wc-rule-name-display{grid-column:1;overflow-wrap:anywhere;font-weight:650}
     .toolbox .wc-rule-mode-display{grid-column:1;margin-top:4px;font-size:10px}
     .toolbox .wc-toggle-rule .wc-chevron{grid-column:2;grid-row:1/3;align-self:center}
     .toolbox .wc-disabled .wc-toggle-rule{opacity:.65}
-    .toolbox .wc-rule-body{padding:0 0 9px}
+    .toolbox .wc-rule-body{padding:5px 0 10px;min-width:0}
+    .toolbox .wc-rule-field{display:grid;grid-template-columns:4em minmax(0,1fr);align-items:center;gap:8px;min-width:0;color:var(--tool-soft)}
+    .toolbox .wc-rule-field input,.toolbox .wc-rule-field select{width:100%;min-width:0;text-overflow:ellipsis;padding:5px 8px}
+    .toolbox .wc-rule-field select{font-size:12px}
+    .toolbox .wc-exclusions-body .wc-option{padding-inline:2px}
     .toolbox .wc-settings .text_pole{min-width:0;max-width:100%;min-height:36px;background:var(--tt-surface);color:var(--tt-ink);border:1px solid var(--tool-line);border-radius:6px}
     .toolbox .wc-settings input[type=checkbox]{width:32px!important;height:18px!important}
-    .toolbox .wc-delete-rule{align-self:start}
+    .toolbox .wc-delete-rule{align-self:start;padding-inline:0;border:0;background:none;color:var(--tool-soft)}
     .toolbox .wc-exclusions{border-top:1px solid var(--tool-line)}
     .toolbox .wc-exclusions-body{padding-bottom:4px}
     .toolbox .wc-footer{display:flex;justify-content:flex-end}

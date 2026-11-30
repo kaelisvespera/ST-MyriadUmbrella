@@ -342,11 +342,11 @@ function renderRuleItem(rule, collapsed = false) {
             <input type="checkbox" class="wc-rule-enabled" ${isEnabled ? 'checked' : ''} aria-label="启用规则：${htmlText(rule.name || '未命名')}" />
         </div>
         <div class="wc-rule-body" id="wc-body-${htmlText(rule.id)}" style="display: ${collapsed ? 'none' : 'flex'}; flex-direction: column; gap: 6px;">
-            <div style="display: flex; align-items: center; gap: 8px;"><label style="width: 60px; font-size: 0.85em; opacity: 0.8;">名称</label><input class="wc-rule-name text_pole" aria-label="名称" type="text" value="${htmlText(rule.name || '')}" placeholder="如: 正文" style="flex: 1; padding: 4px 8px;" /></div>
-            <div style="display: flex; align-items: center; gap: 8px;"><label style="width: 60px; font-size: 0.85em; opacity: 0.8;">模式</label><select class="wc-rule-mode text_pole" aria-label="模式" style="flex: 1; padding: 4px 8px;"><option value="include" ${isInclude ? 'selected' : ''}>正选 (统计标签内)</option><option value="exclude" ${!isInclude ? 'selected' : ''}>反选 (排除后统计)</option></select></div>
-            <div style="display: flex; align-items: center; gap: 8px;"><label style="width: 60px; font-size: 0.85em; opacity: 0.8;">标签</label><input class="wc-rule-tags text_pole" aria-label="标签" type="text" value="${htmlText(tagsStr)}" placeholder="多个用逗号分隔" style="flex: 1; padding: 4px 8px;" /></div>
-            <div style="display: flex; align-items: center; gap: 8px; padding-top: 4px; border-top: 1px dashed rgba(128,128,128,0.2);"><label style="width: 60px; font-size: 0.85em; opacity: 0.8;">范围</label><select class="wc-rule-scope text_pole" aria-label="范围" style="flex: 1; padding: 4px 8px;"><option value="all" ${rule.scope === 'all' ? 'selected' : ''}>全部内容</option><option value="before_tag" ${rule.scope === 'before_tag' ? 'selected' : ''}>某标签之前</option><option value="after_tag" ${rule.scope === 'after_tag' ? 'selected' : ''}>某标签之后</option></select></div>
-            <div class="wc-scope-tag-row" style="display: ${rule.scope !== 'all' ? 'flex' : 'none'}; align-items: center; gap: 8px;"><label style="width: 60px; font-size: 0.85em; opacity: 0.8;">范围标签</label><input class="wc-rule-scope-tag text_pole" aria-label="范围标签" type="text" value="${htmlText(rule.scopeTag || '')}" placeholder="如: think" style="flex: 1; padding: 4px 8px;" /></div>
+            <label class="wc-rule-field"><span>名称</span><input class="wc-rule-name text_pole" aria-label="名称" type="text" value="${htmlText(rule.name || '')}" placeholder="如: 正文" /></label>
+            <label class="wc-rule-field"><span>模式</span><select class="wc-rule-mode text_pole" aria-label="模式"><option value="include" ${isInclude ? 'selected' : ''}>统计标签内</option><option value="exclude" ${!isInclude ? 'selected' : ''}>排除标签内</option></select></label>
+            <label class="wc-rule-field"><span>标签</span><input class="wc-rule-tags text_pole" aria-label="标签" type="text" value="${htmlText(tagsStr)}" placeholder="多个用逗号分隔" /></label>
+            <label class="wc-rule-field"><span>范围</span><select class="wc-rule-scope text_pole" aria-label="范围"><option value="all" ${rule.scope === 'all' ? 'selected' : ''}>全部内容</option><option value="before_tag" ${rule.scope === 'before_tag' ? 'selected' : ''}>某标签之前</option><option value="after_tag" ${rule.scope === 'after_tag' ? 'selected' : ''}>某标签之后</option></select></label>
+            <label class="wc-rule-field wc-scope-tag-row" style="display: ${rule.scope !== 'all' ? 'grid' : 'none'}; "><span>范围标签</span><input class="wc-rule-scope-tag text_pole" aria-label="范围标签" type="text" value="${htmlText(rule.scopeTag || '')}" placeholder="如: think" /></label>
             <button type="button" class="wc-delete-rule">删除规则</button>
         </div>
     </div>`;
@@ -607,7 +607,7 @@ function bindRuleItemEvents($item) {
     });
 
     $item.find('.wc-rule-scope').off('change').on('change', function () {
-        $item.find('.wc-scope-tag-row').toggle(parentWindow.$(this).val() !== 'all');
+        $item.find('.wc-scope-tag-row').css('display', this.value === 'all' ? 'none' : 'grid');
     });
 
     $item.find('.wc-rule-name').off('input').on('input', function () {

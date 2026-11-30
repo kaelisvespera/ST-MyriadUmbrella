@@ -133,26 +133,69 @@ function findFloorAnchor(body, anchor) {
     return matches.length === 1 ? matches[0] : fallback;
 }
 
-function restoreFloorAfterEdit(chat, row, body, target, currentRow, openEditor, scrollTo) {
+const usableHeight = () => Math.min(window.innerHeight, window.visualViewport?.height ?? Infinity);
+const manualScrollEvents = ['pointerdown', 'touchmove', 'wheel'];
+
+function afterEditViewport(baseline, run) {
+    const viewport = window.visualViewport;
+    const root = document.documentElement;
+    let frame, deadline;
+    const classes = new MutationObserver(schedule);
+    function stop() {
+        cancelAnimationFrame(frame);
+        clearTimeout(deadline);
+        classes.disconnect();
+        window.removeEventListener('resize', schedule);
+        viewport?.removeEventListener('resize', schedule);
+    }
+    function finish() {
+        stop();
+        run();
+    }
+    function schedule() {
+        cancelAnimationFrame(frame);
+        // Two quiet frames let TT finish its own layout and virtual-list scroll.
+        frame = requestAnimationFrame(() => {
+            frame = requestAnimationFrame(() => {
+                if (baseline !== null && (baseline - usableHeight() > 28
+                    || root.classList.contains('mfi-inner-ui-kb-freeze')
+                    || root.classList.contains('mfi-external-kb-freeze'))) return;
+                finish();
+            });
+        });
+    }
+    if (baseline !== null) {
+        classes.observe(root, { attributes: true, attributeFilter: ['class'] });
+        window.addEventListener('resize', schedule, { passive: true });
+        viewport?.addEventListener('resize', schedule, { passive: true });
+    }
+    deadline = setTimeout(finish, 650);
+    schedule();
+    return stop;
+}
+
+function restoreFloorAfterEdit(chat, row, body, target, currentRow, openEditor, scrollTo, mobile) {
     const anchor = floorAnchor(body, target);
     const offset = anchor.top - chat.getBoundingClientRect().top;
     const details = detailsState(body);
+    const baseline = mobile ? usableHeight() : null;
+    if (mobile) row.classList.add('st-tools-floor-mobile-edit');
     openEditor();
     const editor = row.querySelector('#curEditTextarea');
-    if (!editor) return { editor: null, stop() {} };
+    if (!editor) {
+        row.classList.remove('st-tools-floor-mobile-edit');
+        return { editor: null, stop() {} };
+    }
 
-    const viewport = window.visualViewport;
-    const userEvents = ['pointerdown', 'touchmove', 'wheel'];
-    let frame = 0, timer = 0, finished = false;
+    let cancelViewport, closing = false;
     function stop() {
         observer.disconnect();
-        for (const type of userEvents) window.removeEventListener(type, stop, true);
-        viewport?.removeEventListener('resize', schedule);
-        cancelAnimationFrame(frame);
-        clearTimeout(timer);
+        cancelViewport?.();
+        if (mobile) row.classList.remove('st-tools-floor-mobile-edit');
+        for (const type of manualScrollEvents) window.removeEventListener(type, stop, true);
     }
     function restore() {
-        frame = 0;
+        stop();
         const updated = currentRow();
         const content = updated?.querySelector('.mes_text');
         if (!content || updated.querySelector('#curEditTextarea')) return;
@@ -161,24 +204,21 @@ function restoreFloorAfterEdit(chat, row, body, target, currentRow, openEditor, 
         const delta = block.getBoundingClientRect().top - chat.getBoundingClientRect().top - offset;
         if (Math.abs(delta) > 1) scrollTo(chat.scrollTop + delta);
     }
-    function schedule() {
-        if (!frame) frame = requestAnimationFrame(restore);
-    }
     const observer = new MutationObserver(records => {
         if (editor.isConnected && row.contains(editor)) return;
         const updated = currentRow();
-        if (!updated) { stop(); return; }
-        if (finished && !records.some(record => updated.contains(record.target)
-            || Array.from(record.addedNodes).some(node => node.contains(updated)))) return;
-        if (!finished) {
-            finished = true;
-            for (const type of userEvents) window.addEventListener(type, stop, true);
-            viewport?.addEventListener('resize', schedule);
-            timer = setTimeout(() => { restore(); stop(); }, 500);
+        if (closing && !records.some(record => updated?.contains(record.target)
+            || Array.from(record.addedNodes).some(node => updated && node.contains(updated)))) return;
+        if (!closing) {
+            closing = true;
+            for (const type of manualScrollEvents) window.addEventListener(type, stop, { capture: true, passive: true });
         }
-        schedule();
+        cancelViewport?.();
+        cancelViewport = afterEditViewport(baseline, restore);
     });
-    observer.observe(chat, { childList: true, subtree: true });
+    observer.observe(row, { childList: true, subtree: true });
+    observer.observe(chat, { childList: true });
+    if (row.parentElement !== chat) observer.observe(row.parentElement, { childList: true });
     return { editor, stop };
 }
 
@@ -227,7 +267,9 @@ export function installEditor(readConfig) {
         #chat .mes_text hr { position: relative; cursor: pointer; overflow: visible; }
         #chat .mes_text hr::after { content: ""; position: absolute; inset: -15px 0; }
         #st-tools-editor.st-tools-touch-edit .popup-content { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+        #chat .st-tools-floor-mobile-edit #curEditTextarea { field-sizing: fixed; height: 10em; overflow-y: auto; }
         #st-tools-editor .popup-input { min-height: 50px; max-height: 155px; field-sizing: content; resize: none; overflow-y: auto; }
+        #st-tools-editor.st-tools-touch-edit .popup-input { field-sizing: fixed; height: 6em; }
     `;
     document.head.append(style);
 
@@ -247,7 +289,7 @@ export function installEditor(readConfig) {
     let floorReturn;
 
     // Port the original native pencil route, not a second save implementation.
-    const editFloor = (target, body, caret) => {
+    const editFloor = (target, body, caret, mobile) => {
         if (editing || disposed || !readConfig().floorEditor || !body.isConnected || !body.contains(target) || target.closest(EDIT_CONTROLS)
             || chat.querySelector(NATIVE_EDIT)) return;
         const row = target.closest('.mes[mesid]');
@@ -287,7 +329,7 @@ export function installEditor(readConfig) {
         floorReturn = restoreFloorAfterEdit(chat, row, body, anchorTarget, currentRow, () => pencil.click(), top => {
             if (typeof context.scrollChatSurfaceTo === 'function') context.scrollChatSurfaceTo({ top, behavior: 'instant' });
             else chat.scrollTop = top;
-        });
+        }, mobile);
         // Let the native editor own focus, then move the caret once.
         const { editor } = floorReturn;
         if (Number.isInteger(offset) && editor instanceof HTMLTextAreaElement) {
@@ -297,9 +339,14 @@ export function installEditor(readConfig) {
             const caret = normalizeNewlines(message.mes.slice(0, offset)).length - Math.max(0, prefix);
             const position = Math.max(0, Math.min(caret, editor.value.length));
             editor.setSelectionRange(position, position);
-            if (editor.scrollHeight > editor.clientHeight && editor.value.length) {
-                editor.scrollTop = (editor.scrollHeight - editor.clientHeight) * position / editor.value.length;
-            }
+            const revealCaret = () => {
+                if (!editor.isConnected || document.activeElement !== editor || editor.selectionStart !== position
+                    || editor.selectionEnd !== position || !editor.value.length) return;
+                const scrollRange = editor.scrollHeight - editor.clientHeight;
+                if (scrollRange > 0) editor.scrollTop = scrollRange * position / editor.value.length;
+            };
+            if (mobile) requestAnimationFrame(revealCaret);
+            else revealCaret();
         }
     };
 
@@ -342,11 +389,12 @@ export function installEditor(readConfig) {
         editing = true;
         const offset = row.getBoundingClientRect().top - chat.getBoundingClientRect().top;
         const details = detailsState(container);
-        const viewportHeight = window.visualViewport?.height;
+        const viewportHeight = touch ? usableHeight() : null;
         let userScrolled = false;
         let render;
         let dialog;
-        const markScroll = () => { userScrolled = true; };
+        let cancelViewport;
+        const markScroll = () => { userScrolled = true; cancelViewport?.(); };
         const scrollEvents = ['wheel', 'touchmove'];
         const currentRow = () => chat.querySelector('.mes[mesid="' + index + '"]');
         const restore = () => {
@@ -357,7 +405,7 @@ export function installEditor(readConfig) {
             render?.stop();
             for (const name of scrollEvents) chat.removeEventListener(name, markScroll);
         };
-        activeCleanup = () => { cleanup(); void dialog?.dismiss(); };
+        activeCleanup = () => { markScroll(); cleanup(); void dialog?.dismiss(); };
         for (const name of scrollEvents) chat.addEventListener(name, markScroll, { passive: true });
 
         try {
@@ -376,18 +424,10 @@ export function installEditor(readConfig) {
             console.error('[千机伞] 编辑失败', error);
             if (!disposed) notify(error.message || '文字修改未能完成，请重新打开编辑。', 'error');
         } finally {
-            if (touch && !disposed && isCurrent() && viewportHeight - window.visualViewport?.height > 30) {
-                // Wait only if the native keyboard still occupies the viewport.
+            if (touch && !userScrolled && isCurrent()) {
                 await new Promise(resolve => {
-                    const viewport = window.visualViewport;
-                    const settle = () => {
-                        clearTimeout(fallback);
-                        viewport.removeEventListener('resize', resize);
-                        resolve();
-                    };
-                    const resize = () => { if (viewportHeight - viewport.height <= 30) settle(); };
-                    const fallback = setTimeout(settle, 300);
-                    viewport.addEventListener('resize', resize);
+                    const stop = afterEditViewport(viewportHeight, resolve);
+                    cancelViewport = () => { stop(); resolve(); };
                 });
             }
             const updated = isCurrent() && currentRow();
@@ -432,7 +472,7 @@ export function installEditor(readConfig) {
             if (event.cancelable) event.preventDefault();
             event.stopPropagation();
             resetTaps();
-            editFloor(target, container, caretRange(x, y));
+            editFloor(target, container, caretRange(x, y), Boolean(touch));
         } else if (taps.length === 3 && config.editor) {
             const selected = taps[0].selection;
             if (config.floorEditor) {
