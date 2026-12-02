@@ -31,6 +31,17 @@ export const dockManagerCss = `
     .choice-list small,.manager-row small{display:block;font-size:12px;opacity:.8;overflow-wrap:anywhere}
     .manager-row button,.panel-heading [data-pick]{flex:none;min-height:38px;border-radius:8px}
     .manager-row button{border:0;background:transparent;text-decoration:underline;text-underline-offset:3px}
+    .manager-row.sortable{display:grid;grid-template-columns:32px minmax(0,1fr) auto auto;gap:6px;padding:6px}
+    .sort-handle{display:grid;place-items:center;align-self:stretch;min-height:40px;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+    .sort-handle::before{content:'';width:10px;height:15px;background:radial-gradient(circle,currentColor 1.25px,transparent 1.5px) 0 0 / 5px 5px}
+    .sort-handle:active{cursor:grabbing}.sort-source{background:var(--wash)}
+    .sort-before{box-shadow:inset 0 3px var(--tt-ink)}.sort-after{box-shadow:inset 0 -3px var(--tt-ink)}
+    .sort-steps{display:flex;align-items:center;gap:2px}
+    .sort-steps button{width:34px;min-height:40px;padding:0;text-decoration:none;font-size:17px;background:var(--wash)}
+    .sort-steps button:focus-visible{outline-offset:-2px}
+    .manager-row.sortable [data-remove]{padding:4px;min-height:40px}
+    .sort-hint{margin:0 0 8px;font-size:12px;opacity:.8}
+    .sort-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
     .manager-row .source-state{display:inline-block;margin-top:4px}
     .manager-empty{margin:0;padding:12px;font-size:13px;line-height:1.55}
     @media(max-width:350px),(max-height:490px){.manager-body{padding:10px 12px}.manager-head{padding:7px 12px}.layout-card{padding:8px 10px}.manager-tabs{margin-top:6px}}
@@ -54,7 +65,9 @@ export function createDockManager(config, setGridSize, startPick) {
             <section class="manager-panel floor-choices" id="floor-panel" role="tabpanel" aria-labelledby="floor-tab"></section>
             <section class="manager-panel" id="float-panel" role="tabpanel" aria-labelledby="float-tab" hidden>
                 <div class="panel-heading"><strong>已收纳的悬浮球</strong><button type="button" data-pick>＋ 添加悬浮球</button></div>
+                <p class="sort-hint" data-sort-hint hidden>拖动左侧手柄，或点上下箭头调整顺序。</p>
                 <div class="float-list" data-rows></div>
+                <span class="sort-status" role="status" data-sort-status></span>
             </section>
         </div>`;
     for (const select of dialog.querySelectorAll('select')) {

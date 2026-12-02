@@ -8,6 +8,7 @@ import { icons, shadowHost, bindDialogViewport } from './ui.js';
 import { installSyncStatus } from './sync-status.js';
 import { floorSourceCss, installFloorActions } from './floor-action-dock.js';
 import { createDockManager, dockManagerCss, updateGridSample } from './dock-manager.js';
+import { installFloatSort } from './dock-float-sort.js';
 
 const POSITION_KEY = 'st-tavern-tools-position';
 // Mobile ST fixes body while html establishes the fixed-position containing
@@ -353,17 +354,39 @@ export function installDock({ onDrop } = {}) {
     pickNote.querySelector('[data-floors]').addEventListener('click', () => { pick(false); showManager(); });
     empty.addEventListener('click', () => pick());
 
-    function renderManager() {
+    function moveItem(key, targetKey) {
+        if (!manager?.open) return;
+        const from = items.findIndex(item => item.key === key);
+        const to = items.findIndex(item => item.key === targetKey);
+        if (from < 0 || to < 0 || from === to) return;
+        const next = items.slice();
+        const [moved] = next.splice(from, 1);
+        next.splice(to, 0, moved);
+        writeConfig({ dockItems: next });
+        items = next;
+        const targetSlot = slots.get(targetKey);
+        list.insertBefore(slots.get(key), from < to ? targetSlot.nextSibling : targetSlot);
+        scheduleAlign();
+        renderManager(key);
+        manager.querySelector('[data-sort-status]').textContent = `${itemName(moved)}已移至第 ${to + 1} 位，共 ${next.length} 个悬浮球。`;
+    }
+    function renderManager(movedKey) {
         if (!manager) return;
         const rows = manager.querySelector('[data-rows]');
+        const focused = root.activeElement;
+        const focusKey = focused?.closest('.manager-row')?.dataset.itemKey;
+        let restoreFocus;
+        const sortable = items.length > 1;
+        manager.querySelector('[data-sort-hint]').hidden = !sortable;
         rows.replaceChildren();
         if (!items.length) {
             const empty = document.createElement('p'); empty.className = 'manager-empty';
             empty.textContent = '还没有收纳悬浮球。点「添加悬浮球」后，选择聊天界面上的原球。';
             rows.append(empty);
         }
-        for (const item of items) {
+        for (const [index, item] of items.entries()) {
             const row = document.createElement('div'); row.className = 'manager-row';
+            row.dataset.itemKey = item.key;
             const name = itemName(item);
             const { elementId, scriptId, classSelector } = item.fingerprint || {};
             const source = [scriptId, elementId ? '#' + elementId : classSelector].filter(Boolean).join(' · ');
@@ -379,10 +402,34 @@ export function installDock({ onDrop } = {}) {
                 label.append(status);
             }
             const button = document.createElement('button'); button.type = 'button'; button.textContent = '移出';
+            button.dataset.remove = '';
             button.setAttribute('aria-label', `移出${name}`);
             button.addEventListener('click', () => remove(item.key));
-            row.append(label, button); rows.append(row);
+            if (sortable) {
+                row.classList.add('sortable');
+                const handle = document.createElement('span'); handle.className = 'sort-handle'; handle.dataset.sortHandle = '';
+                handle.title = '拖动排序'; handle.setAttribute('aria-hidden', 'true');
+                const steps = document.createElement('div'); steps.className = 'sort-steps';
+                for (const [dir, delta, action, arrow] of [['up', -1, '上移', '↑'], ['down', 1, '下移', '↓']]) {
+                    const step = document.createElement('button');
+                    step.type = 'button'; step.dataset.move = dir; step.textContent = arrow;
+                    step.title = action + name; step.setAttribute('aria-label', step.title);
+                    const target = items[index + delta];
+                    step.disabled = !target;
+                    if (target) step.addEventListener('click', () => moveItem(item.key, target.key));
+                    steps.append(step);
+                }
+                row.append(handle, label, steps, button);
+            } else row.append(label, button);
+            rows.append(row);
+            if (focusKey === item.key) {
+                const controls = [...row.querySelectorAll('[data-move]:enabled')];
+                restoreFocus = focused.dataset.move
+                    ? controls.find(control => control.dataset.move === focused.dataset.move) || controls[0] || button
+                    : button;
+            }
         }
+        restoreFocus?.focus({ preventScroll: movedKey !== focusKey });
     }
     let disposeManagerViewport = null;
     let choiceSignature = '';
@@ -427,9 +474,10 @@ export function installDock({ onDrop } = {}) {
         manager = createDockManager(dockConfig, setGridSize, pick);
         root.append(manager);
         renderManager();
+        const disposeSort = installFloatSort(manager, moveItem);
         // Keep the header at the same height when changing to a shorter tab.
         disposeManagerViewport = bindDialogViewport(manager, 720);
-        manager.addEventListener('close', () => { disposeManagerViewport?.(); disposeManagerViewport = null; manager.remove(); manager = null; choiceSignature = ''; floors.setManaging(false); }, { once: true });
+        manager.addEventListener('close', () => { disposeSort(); disposeManagerViewport?.(); disposeManagerViewport = null; manager.remove(); manager = null; choiceSignature = ''; floors.setManaging(false); }, { once: true });
         manager.showModal();
         floors.setManaging(true);
         paint();
