@@ -17,7 +17,7 @@ export const floorSourceCss = `#chat [${MARK}]{position:absolute!important;width
 
 // The TT chat surface can contain unmounted history spacers. Never substitute
 // a neighbouring message when the reading line falls in a spacer or a gap.
-function middleRow(chat, previous) {
+function readingPosition(chat, previous) {
     if (!chat) return null;
     const rect = chat.getBoundingClientRect();
     const view = window.visualViewport;
@@ -27,7 +27,7 @@ function middleRow(chat, previous) {
     const mid = (top + bottom) / 2;
     if (previous?.parentElement === chat) {
         const box = previous.getBoundingClientRect();
-        if (box.top <= mid && box.bottom > mid) return previous;
+        if (box.top <= mid && box.bottom > mid) return { row: previous };
     }
     const rows = chat.children;
     let lo = 0, hi = rows.length;
@@ -37,9 +37,11 @@ function middleRow(chat, previous) {
         const box = el.getBoundingClientRect();
         if (box.bottom <= mid) lo = i + 1;
         else if (box.top > mid) hi = i;
-        else return el.matches(ROW) ? el : null;
+        else return el.matches(ROW) ? { row: el } : { edge: el };
     }
-    return null;
+    // A font or image can move a message into a theme's inter-message gap.
+    // Watch its edge for resizing, but leave every action disabled in the gap.
+    return { edge: rows[lo] || rows[lo - 1] };
 }
 
 function address(row, ctx = getHost()) {
@@ -120,9 +122,11 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
     }
     function refresh() {
         frame = 0;
-        const row = open || managing ? middleRow(chat, currentRow) : null;
+        const position = open || managing ? readingPosition(chat, currentRow) : null;
+        const row = position?.row ?? null;
         const redraw = row !== currentRow || dirtyCurrent || (row && dirty.has(row));
         currentRow = row;
+        if (redraw || !row) observeReadingRows(managing || selected.size ? row || position?.edge : null);
         let currentEntries;
         const ctx = getHost();
         for (const other of dirty) {
@@ -197,10 +201,31 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
         invalidate();
     });
     const resize = new ResizeObserver(() => schedule());
+    let readingRows = [];
+    function observeReadingRows(row) {
+        // A nearby message can reflow across the reading line without scrolling or resizing #chat.
+        const next = row ? [row.previousElementSibling, row, row.nextElementSibling].filter(Boolean) : [];
+        for (const node of readingRows) if (!next.includes(node)) resize.unobserve(node);
+        for (const node of next) if (!readingRows.includes(node)) resize.observe(node, { box: 'border-box' });
+        readingRows = next;
+    }
+    let chatMasked = false;
+    function syncDrawerVisibility() {
+        if (!chat || (!selected.size && !managing)) return;
+        const style = getComputedStyle(chat);
+        const masked = style.visibility !== 'visible' || style.display === 'none' || style.pointerEvents === 'none';
+        if (masked === chatMasked) return;
+        chatMasked = masked;
+        // Some themes temporarily hide the whole chat behind TT's settings drawer.
+        // Rows rendered or checked while it was hidden may have lost their projections.
+        if (!masked && selected.size) markMounted();
+        invalidate();
+    }
     function observe() {
         observer.disconnect();
         hostObserver.disconnect();
         if (!chat || (!selected.size && !managing)) return;
+        syncDrawerVisibility();
         observer.observe(chat, { childList: true, subtree: true, attributes: true, attributeFilter: [
             'class','style','title','aria-label','aria-pressed','aria-disabled','disabled','hidden','open','mesid','swipeid',
             'is_system','bookmark_link','data-media-display','data-index','data-running','data-action','data-command','data-i18n',
@@ -216,6 +241,7 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
         chat?.removeEventListener('load', schedule, true);
         chat?.removeEventListener('toggle', schedule, true);
         resize.disconnect();
+        readingRows = [];
         for (const node of hidden.keys()) restore(node);
         projected.clear(); dirty.clear();
         chat = next;
@@ -240,7 +266,7 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
         slot.title = title;
         let gesture;
         function capture() {
-            const target = address(middleRow(chat, currentRow));
+            const target = address(readingPosition(chat, currentRow)?.row);
             const entry = target && findFloorAction(target.row, key);
             return { target, source: entry?.source, editor: entry?.editor, revision, order: selected };
         }
@@ -328,6 +354,7 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
     const identityEvents = ['CHAT_CHANGED','GENERATION_STARTED','MESSAGE_SWIPED'].map(n => ctx.eventTypes?.[n]).filter(Boolean);
     const disarm = () => { revision++; };
     for (const name of identityEvents) ctx.eventSource?.on(name, disarm);
+    document.addEventListener('tt-drawer-state-change', syncDrawerVisibility, true);
     window.visualViewport?.addEventListener('scroll', schedule);
     window.visualViewport?.addEventListener('resize', schedule);
     return {
@@ -338,8 +365,14 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
             if (value === open) return;
             open = value;
             if (open) invalidate();
+            else if (!managing) observeReadingRows(null);
         },
-        setManaging(value) { if (!disposed) { managing = value; observe(); invalidate(); } },
+        setManaging(value) {
+            if (disposed) return;
+            managing = value;
+            if (!managing && !open) observeReadingRows(null);
+            observe(); invalidate();
+        },
         move(key, targetKey) {
             if (disposed || key === targetKey || !selected.has(key) || !selected.has(targetKey)) return false;
             const keys = [...selected.keys()];
@@ -367,6 +400,7 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
         },
         destroy() {
             disposed = true;
+            document.removeEventListener('tt-drawer-state-change', syncDrawerVisibility, true);
             cancelAnimationFrame(frame);
             resize.disconnect(); observer.disconnect(); hostObserver.disconnect();
             chat?.removeEventListener('scroll', schedule);
