@@ -90,6 +90,9 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
     const slots = new Map();
     const hidden = new Map();
     const projected = new Map();
+    const confirmedImages = new WeakMap();
+    const imageClicks = new WeakMap();
+    let imageClickSequence = 0;
     let chat, currentRow, activeEditor, frame = 0, open = false, managing = false, disposed = false;
     let dirtyCurrent = true, revision = 0;
     const dirty = new Set();
@@ -102,16 +105,59 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
         node.removeAttribute(MARK);
         hidden.delete(node);
     };
+    function confirmedImage(row) {
+        const pin = confirmedImages.get(row);
+        return pin && sameAddress(pin.target, address(row)) ? pin.source : null;
+    }
     function sources(row, all = false) {
-        return row && (selected.size || all) ? discoverFloorActions(row, all ? null : selected) : [];
+        return row && (selected.size || all) ? discoverFloorActions(row, all ? null : selected, confirmedImage(row), restoreCopiedImage) : [];
+    }
+    function restoreCopiedImage(source) {
+        if (hidden.has(source) || !source.hasAttribute(MARK)) return;
+        // cloneNode(true) copies the projection attributes but not our ownership of the button.
+        const tab = source.getAttribute(MARK);
+        if (source.getAttribute('tabindex') === '-1') {
+            if (tab.startsWith('tab:')) source.setAttribute('tabindex', tab.slice(4));
+            else source.removeAttribute('tabindex');
+        }
+        source.removeAttribute(MARK);
+    }
+    function rememberImageClick(event) {
+        const source = event.target.closest?.('.bbi-tag-action');
+        if (!source || source.closest('.mes_text,.mes_reasoning_content') || !source.closest('.mes_buttons,.extraMesButtons')) return;
+        const sequence = ++imageClickSequence;
+        if (!event.isTrusted) return;
+        const target = address(source.closest(ROW));
+        const root = document.getElementById('bbi-app-host')?.shadowRoot;
+        if (!target || !root || root.querySelector('.bbi-picker-overlay')) return;
+        imageClicks.set(event, { target, source, root, previousMount: root.lastElementChild, revision, sequence });
+    }
+    function confirmImageClick(event) {
+        const click = imageClicks.get(event);
+        if (!click || click.sequence !== imageClickSequence) return;
+        const { target, source, root, previousMount } = click;
+        // BaiBai mounts a container during the source click, then displays the picker on the next frame.
+        // An inert clone must not receive credit for another click that opens a picker later.
+        const mount = root.lastElementChild;
+        if (!mount || mount === previousMount) return;
+        requestAnimationFrame(() => {
+            if (disposed || click.sequence !== imageClickSequence || revision !== click.revision || root.lastElementChild !== mount
+                || !sameAddress(target, address(target.row)) || source.closest(ROW) !== target.row) return;
+            const floor = root.querySelector('.bbi-picker-overlay .bbi-picker-floor');
+            if (floor?.textContent.trim() !== '#' + target.id) return;
+            confirmedImages.set(target.row, { target, source });
+            mark(target.row);
+            schedule();
+        });
     }
     function projectRow(row, entries) {
         const wanted = new Set(entries.filter(e => selected.has(e.key)).flatMap(e => e.sources || [e.source]));
         for (const node of projected.get(row) || []) if (!wanted.has(node)) restore(node);
         for (const node of wanted) {
             if (hidden.has(node)) continue;
-            hidden.set(node, node.getAttribute('tabindex'));
-            node.setAttribute(MARK, '');
+            const oldTab = node.getAttribute('tabindex');
+            hidden.set(node, oldTab);
+            node.setAttribute(MARK, node.classList.contains('bbi-tag-action') && oldTab !== null ? 'tab:' + oldTab : '');
             node.tabIndex = -1;
         }
         if (wanted.size) projected.set(row, wanted);
@@ -145,7 +191,7 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
         for (const [key, slot] of slots) {
             const entry = entries.find(e => e.key === key);
             const title = entry?.label || selected.get(key);
-            slot.disabled = !entry;
+            slot.disabled = !entry?.source;
             slot.setAttribute('aria-label', title + (target ? ' · 第 ' + target.id + ' 楼' : ''));
             slot.title = slot.getAttribute('aria-label');
             if (entry?.pressed == null) slot.removeAttribute('aria-pressed');
@@ -240,6 +286,8 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
         chat?.removeEventListener('scroll', schedule);
         chat?.removeEventListener('load', schedule, true);
         chat?.removeEventListener('toggle', schedule, true);
+        chat?.removeEventListener('click', rememberImageClick, true);
+        chat?.removeEventListener('click', confirmImageClick);
         resize.disconnect();
         readingRows = [];
         for (const node of hidden.keys()) restore(node);
@@ -251,6 +299,8 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
             chat.addEventListener('scroll', schedule, { passive: true });
             chat.addEventListener('load', schedule, true);
             chat.addEventListener('toggle', schedule, true);
+            chat.addEventListener('click', rememberImageClick, true);
+            chat.addEventListener('click', confirmImageClick);
             resize.observe(chat);
             if (selected.size) markMounted();
         }
@@ -267,7 +317,7 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
         let gesture;
         function capture() {
             const target = address(readingPosition(chat, currentRow)?.row);
-            const entry = target && findFloorAction(target.row, key);
+            const entry = target && findFloorAction(target.row, key, confirmedImage(target.row));
             return { target, source: entry?.source, editor: entry?.editor, revision, order: selected };
         }
         slot.addEventListener('pointerdown', event => {
@@ -282,7 +332,7 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
             const pinned = gesture || capture();
             gesture = null;
             const target = pinned.target;
-            const entry = target && sameAddress(target, address(target.row)) && findFloorAction(target.row, key);
+            const entry = target && sameAddress(target, address(target.row)) && findFloorAction(target.row, key, confirmedImage(target.row));
             if (!pinned.source || pinned.order !== selected || pinned.revision !== revision || entry?.source !== pinned.source || entry.editor !== pinned.editor) {
                 notify('这条楼层操作已变化，请重新点选。');
             } else if (key === 'st:mes_bookmark' && event.shiftKey) {
@@ -406,6 +456,8 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
             chat?.removeEventListener('scroll', schedule);
             chat?.removeEventListener('load', schedule, true);
             chat?.removeEventListener('toggle', schedule, true);
+            chat?.removeEventListener('click', rememberImageClick, true);
+            chat?.removeEventListener('click', confirmImageClick);
             for (const name of events) ctx.eventSource?.removeListener(name, hostChanged);
             for (const name of identityEvents) ctx.eventSource?.removeListener(name, disarm);
             window.visualViewport?.removeEventListener('scroll', schedule);

@@ -434,9 +434,9 @@ export function installDock({ onDrop } = {}) {
         const area = manager.querySelector('.floor-choices');
         const choices = new Map(floors.choices);
         for (const entry of entries) choices.set(entry.key, entry.label);
-        const available = new Set(entries.map(entry => entry.key));
+        const availability = new Map(entries.map(entry => [entry.key, entry.unavailableHint || '']));
         const selected = [...floors.choices.keys()];
-        const signature = JSON.stringify([id, [...choices], selected, [...available]]);
+        const signature = JSON.stringify([id, [...choices], selected, [...availability]]);
         if (signature === choiceSignature) return;
         choiceSignature = signature;
         const focused = root.activeElement;
@@ -457,8 +457,9 @@ export function installDock({ onDrop } = {}) {
             const row = document.createElement('div'); row.className = 'floor-choice';
             const label = document.createElement('label');
             const text = document.createElement('span'); text.className = 'choice-name'; text.textContent = name;
-            if (!available.has(key)) {
-                const state = document.createElement('small'); state.textContent = '本楼不可用'; text.append(state);
+            const hint = availability.get(key) ?? '本楼不可用';
+            if (hint) {
+                const state = document.createElement('small'); state.textContent = hint; text.append(state);
             }
             const box = document.createElement('input');
             box.type = 'checkbox'; box.checked = floors.choices.has(key); box.dataset.floorChoice = key;

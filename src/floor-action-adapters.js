@@ -73,7 +73,6 @@ function describe(source, row, keys, activeEditor, editor) {
     let key = extensionKey || (nativeClass && 'st:' + nativeClass);
     if (key && keys && !keys.has(key)) return null;
     if (extensionKey === 'rewrite' && source.dataset.index !== row.getAttribute('mesid')) return null;
-    if (extensionKey === 'image' && source.dataset.running === '1') return null;
     if (extensionKey === 'coordinate' && (!source.matches('button[data-sp-anchor-entry="inline"],button[data-sp-anchor-entry="menu"]')
         || source.classList.contains('sp-anchor-busy'))) return null;
     let label = extensionLabel || actionName(source);
@@ -117,9 +116,11 @@ function describe(source, row, keys, activeEditor, editor) {
         pressed: value === 'true' || value === 'false' ? value === 'true' : undefined };
 }
 
-function collectSources(row, editor) {
+function collectSources(row, editor, trackImageMenu) {
     const sources = [];
+    let firstExtra;
     function visitControls(container) {
+        if (trackImageMenu && !firstExtra && container.classList.contains('extraMesButtons')) firstExtra = container;
         for (const node of container.children) {
             if (node.matches(excluded)) continue;
             if (node.matches(toolbar)) visitControls(node);
@@ -145,10 +146,28 @@ function collectSources(row, editor) {
     // textarea inside .mes_text. Never search formatted message content for it.
     const bottom = editor?.nextElementSibling;
     if (bottom?.matches('.bai-bai-toolkit-message-edit-bottom-actions')) visitControls(bottom);
-    return sources;
+    return { sources, firstExtra };
 }
 
-export function discoverFloorActions(row, keys = null) {
+function selectImageAction(candidates, firstExtra, confirmedImageNode, available) {
+    if (candidates.some(({ source }) => source.dataset.running === '1')) return null;
+    if (candidates.length === 1) return available(candidates[0].source) ? candidates[0] : null;
+
+    let selected = candidates.find(({ source }) => source === confirmedImageNode);
+    if (!selected) {
+        // BaiBai 0.3.9 appends its own button directly to the first overflow menu.
+        // A DOM clone can have identical attributes without the original click listener.
+        const canonical = candidates.filter(({ source }) => source.matches('div.mes_button.fa-solid.fa-palette[role="button"]')
+            && source.title === '生成生图 tag（可选段落；不选则整楼由 AI 自选）');
+        if (canonical.length === 1 && canonical[0].source.parentElement === firstExtra) selected = canonical[0];
+    }
+    if (selected) return available(selected.source) ? selected : null;
+    if (candidates.filter(({ source }) => available(source)).length < 2) return null;
+    return { key: 'image', label: '柏宝绘', source: null, sources: [],
+        unavailableHint: '同楼有多个入口，请在楼层上点一次能打开选段的调色盘' };
+}
+
+export function discoverFloorActions(row, keys = null, confirmedImageNode = null, restoreCopiedImage = null) {
     if (!row?.matches('.mes[mesid]') || !/^\d+$/.test(row.getAttribute('mesid'))) return [];
     const styles = new Map();
     const view = row.ownerDocument.defaultView;
@@ -177,8 +196,16 @@ export function discoverFloorActions(row, keys = null) {
     const editor = activeEditor?.matches('textarea.edit_textarea') && activeEditor.parentElement?.matches('.mes_block > .mes_text')
         && activeEditor.closest('.mes') === row ? activeEditor : null;
     const entries = new Map();
-    for (const source of collectSources(row, editor)) {
+    const imageCandidates = [];
+    const { sources, firstExtra } = collectSources(row, editor, !keys || keys.has('image'));
+    for (const source of sources) {
+        if (restoreCopiedImage && source.classList.contains('bbi-tag-action')) restoreCopiedImage(source);
         const entry = describe(source, row, keys, activeEditor, editor);
+        if (entry?.key === 'image') {
+            if (!imageCandidates.length) entries.set('image', null);
+            imageCandidates.push(entry);
+            continue;
+        }
         if (!entry || !available(source)) continue;
         if (!entries.has(entry.key)) entries.set(entry.key, entry);
         else {
@@ -194,9 +221,11 @@ export function discoverFloorActions(row, keys = null) {
             } else entries.set(entry.key, null);
         }
     }
+    if (imageCandidates.length) entries.set('image', selectImageAction(imageCandidates, firstExtra, confirmedImageNode, available));
     return [...entries.values()].filter(Boolean);
 }
 
-export function findFloorAction(row, key) {
-    return discoverFloorActions(row, new Set([key]))[0] || null;
+export function findFloorAction(row, key, confirmedImageNode = null) {
+    const entry = discoverFloorActions(row, new Set([key]), confirmedImageNode)[0];
+    return entry?.source ? entry : null;
 }
