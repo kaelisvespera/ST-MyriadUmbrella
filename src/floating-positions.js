@@ -1,5 +1,5 @@
 import { NATIVE_DOCK_EVENT, REQUEST_BADGE } from './dock-compat.js';
-import { findTarget, fingerprint, floatingTarget, isDockedTarget, targetKey } from './dock-targets.js';
+import { findTarget, fingerprint, floatingTarget, isDockedTarget, mayChangeFloatingTarget, targetKey } from './dock-targets.js';
 
 const POSITION_KEY = 'st-tavern-tools-floating-positions';
 const MIN_DRAG = 5;
@@ -100,7 +100,7 @@ export function installFloatingPositions() {
     const observer = new MutationObserver(changes => {
         if (changes.some(({ type, attributeName, target }) => type === 'attributes'
             && (attributeName !== 'style' || writtenStyles.get(target) !== target.getAttribute('style')))
-            || [...targets.values()].some(element => !element?.isConnected)) refresh();
+            || [...targets].some(([key, element]) => element ? !element.isConnected : mayChangeFloatingTarget(changes, positions.get(key)?.fingerprint))) refresh();
     });
     function watch(node, options) {
         if (watched.has(node)) return;

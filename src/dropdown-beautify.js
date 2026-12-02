@@ -1506,10 +1506,11 @@ export function installDropdownBeautify(mode) {
             scanPinRenameTrackers();
         }
         scanAndReplaceSelect2Displays();
-        scanPinRenameTrackers();
 
         let scanTimer;
-        const select2DisplayObserver = new MutationObserver(() => {
+        const select2DisplayObserver = new MutationObserver(records => {
+            // The theme, preset and world-info selectors are outside chat.
+            if (records.every(record => record.target.closest?.('#chat'))) return;
             clearTimeout(scanTimer);
             scanTimer = setTimeout(scanAndReplaceSelect2Displays, 500);
         });

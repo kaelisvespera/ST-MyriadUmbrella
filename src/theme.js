@@ -35,10 +35,21 @@ export function installTheme(onChange) {
         const [r, g, b, alpha] = context.getImageData(0, 0, 1, 1).data;
         return [r, g, b, alpha / 255];
     };
+    let previousBackground, previousForeground, previousAccent, previousFont;
     function update() {
         const colors = getComputedStyle(sample);
-        const background = readColor(colors.backgroundColor);
-        const foreground = readColor(colors.color);
+        const bg = colors.backgroundColor, fg = colors.color;
+        const accent = colors.getPropertyValue('--SmartThemeQuoteColor');
+        const font = colors.getPropertyValue('--mainFontFamily');
+        const readerChanged = accent !== previousAccent || font !== previousFont;
+        previousAccent = accent; previousFont = font;
+        if (bg === previousBackground && fg === previousForeground) {
+            if (readerChanged) onChange?.();
+            return;
+        }
+        previousBackground = bg; previousForeground = fg;
+        const background = readColor(bg);
+        const foreground = readColor(fg);
         const palette = resolveThemePalette(background, foreground);
         const home = resolveHomePalette(background, foreground);
         // Theme controls change root/body styles. Own variables live in this

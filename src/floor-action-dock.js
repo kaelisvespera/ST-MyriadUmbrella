@@ -1,0 +1,359 @@
+import { discoverFloorActions, findFloorAction, FLOOR_ACTION_REGION } from './floor-action-adapters.js';
+import { readConfig, writeConfig } from './config.js';
+import { getHost, notify } from './host.js';
+
+const ROW = '.mes[mesid]';
+const MARK = 'data-st-tools-floor-hidden';
+const editFocus = new Map([
+    ['st:mes_edit', '#curEditTextarea'],
+    ['st:mes_reasoning_edit', '.reasoning_edit_textarea'],
+    ['st:mes_edit_add_reasoning', '.reasoning_edit_textarea'],
+]);
+const nativeConfirm = new Set(['st:mes_edit_delete', 'st:mes_reasoning_delete', 'st:mes_edit_copy']);
+// TT's bundled Font Awesome 6 icons for controls drawn with a private SVG or
+// shadow root. Generic entries use their native glyph or short accessible name.
+const knownGlyphs = { favorite: '\uf004', image: '\uf53f', count: '\ue473', rewrite: '\uf1da', pen: '\uf5ad', coordinate: '\uf276' };
+export const floorSourceCss = `#chat [${MARK}]{position:absolute!important;width:1px!important;height:1px!important;min-width:0!important;min-height:0!important;margin:0!important;padding:0!important;clip-path:inset(50%)!important;overflow:hidden!important}`;
+
+// The TT chat surface can contain unmounted history spacers. Never substitute
+// a neighbouring message when the reading line falls in a spacer or a gap.
+function middleRow(chat, previous) {
+    if (!chat) return null;
+    const rect = chat.getBoundingClientRect();
+    const view = window.visualViewport;
+    const top = Math.max(rect.top, view?.offsetTop || 0);
+    const bottom = Math.min(rect.bottom, (view?.offsetTop || 0) + (view?.height || innerHeight));
+    if (bottom <= top || !rect.width) return null;
+    const mid = (top + bottom) / 2;
+    if (previous?.parentElement === chat) {
+        const box = previous.getBoundingClientRect();
+        if (box.top <= mid && box.bottom > mid) return previous;
+    }
+    const rows = chat.children;
+    let lo = 0, hi = rows.length;
+    while (lo < hi) {
+        const i = Math.floor((lo + hi) / 2);
+        const el = rows[i];
+        const box = el.getBoundingClientRect();
+        if (box.bottom <= mid) lo = i + 1;
+        else if (box.top > mid) hi = i;
+        else return el.matches(ROW) ? el : null;
+    }
+    return null;
+}
+
+function address(row, ctx = getHost()) {
+    if (!row || row.parentElement !== document.getElementById('chat')) return null;
+    const id = row.getAttribute('mesid');
+    if (!/^\d+$/.test(id)) return null;
+    const chatId = ctx.getCurrentChatId?.() ?? ctx.chatId;
+    const message = ctx.chat?.[id];
+    if (chatId == null || !message) return null;
+    const swipe = String(message.swipe_id ?? 0);
+    if (row.hasAttribute('swipeid') && row.getAttribute('swipeid') !== swipe) return null;
+    return { row, id, chatId, chat: ctx.chat, character: ctx.characterId, group: ctx.groupId, message, swipe, text: message.mes };
+}
+
+function sameAddress(a, b) {
+    return a && b && a.row === b.row && a.id === b.id && a.chat === b.chat && a.chatId === b.chatId
+        && a.character === b.character && a.group === b.group && a.message === b.message && a.swipe === b.swipe && a.text === b.text;
+}
+
+function paintIcon(slot, entry, label) {
+    if (!entry && slot.hasChildNodes()) return;
+    const source = entry?.source;
+    // Font Awesome's page stylesheet cannot select inside the dock shadow root.
+    // Read only the displayed glyph and font, never copy markup or handlers.
+    const icon = source?.querySelector('i,[class*="fa-"]') || source;
+    const style = icon && getComputedStyle(icon, '::before');
+    const nativeGlyph = style?.content?.match(/^["'](.+)["']$/)?.[1];
+    const fa = !nativeGlyph && knownGlyphs[slot.dataset.floorKey] && getComputedStyle(slot).getPropertyValue('--fa-style-family-classic');
+    const glyph = nativeGlyph || (fa && knownGlyphs[slot.dataset.floorKey]);
+    const text = glyph || Array.from(label).slice(0, 2).join('');
+    if (slot.textContent !== text) slot.textContent = text;
+    slot.style.fontFamily = nativeGlyph ? style.fontFamily : fa || '';
+    slot.style.fontWeight = nativeGlyph ? style.fontWeight : fa ? '900' : '';
+    slot.classList.toggle('has-glyph', Boolean(glyph));
+}
+
+export function installFloorActions({ list, label, renderManager, onChange }) {
+    const selected = new Map();
+    const saved = readConfig().floorActions;
+    for (const item of Array.isArray(saved) ? saved : []) {
+        if (typeof item?.key === 'string' && typeof item.label === 'string') selected.set(item.key, item.label);
+    }
+    const slots = new Map();
+    const hidden = new Map();
+    const projected = new Map();
+    let chat, currentRow, activeEditor, frame = 0, open = false, managing = false, disposed = false;
+    let dirtyCurrent = true, revision = 0;
+    const dirty = new Set();
+    const restore = node => {
+        const oldTab = hidden.get(node);
+        if (node.getAttribute('tabindex') === '-1') {
+            if (oldTab == null) node.removeAttribute('tabindex');
+            else node.setAttribute('tabindex', oldTab);
+        }
+        node.removeAttribute(MARK);
+        hidden.delete(node);
+    };
+    function sources(row, all = false) {
+        return row && (selected.size || all) ? discoverFloorActions(row, all ? null : selected) : [];
+    }
+    function projectRow(row, entries) {
+        const wanted = new Set(entries.filter(e => selected.has(e.key)).flatMap(e => e.sources || [e.source]));
+        for (const node of projected.get(row) || []) if (!wanted.has(node)) restore(node);
+        for (const node of wanted) {
+            if (hidden.has(node)) continue;
+            hidden.set(node, node.getAttribute('tabindex'));
+            node.setAttribute(MARK, '');
+            node.tabIndex = -1;
+        }
+        if (wanted.size) projected.set(row, wanted);
+        else projected.delete(row);
+    }
+    function schedule() {
+        if (!frame && (dirty.size || (open && selected.size) || managing)) frame = requestAnimationFrame(refresh);
+    }
+    function refresh() {
+        frame = 0;
+        const row = open || managing ? middleRow(chat, currentRow) : null;
+        const redraw = row !== currentRow || dirtyCurrent || (row && dirty.has(row));
+        currentRow = row;
+        let currentEntries;
+        const ctx = getHost();
+        for (const other of dirty) {
+            if (other.parentElement !== chat) continue;
+            const entries = address(other, ctx) ? sources(other, managing && other === row) : [];
+            projectRow(other, entries);
+            if (other === row) currentEntries = entries;
+        }
+        dirty.clear();
+        dirtyCurrent = false;
+        if (!redraw || (!open && !managing)) return;
+        const target = address(row, ctx);
+        const entries = target ? currentEntries ?? sources(row, managing) : [];
+        if (target && selected.size && !currentEntries) projectRow(row, entries);
+        label.textContent = target ? '第 ' + target.id + ' 楼' : '无目标楼层';
+        for (const [key, slot] of slots) {
+            const entry = entries.find(e => e.key === key);
+            const title = entry?.label || selected.get(key);
+            slot.disabled = !entry;
+            slot.setAttribute('aria-label', title + (target ? ' · 第 ' + target.id + ' 楼' : ''));
+            slot.title = slot.getAttribute('aria-label');
+            if (entry?.pressed == null) slot.removeAttribute('aria-pressed');
+            else slot.setAttribute('aria-pressed', String(entry.pressed));
+            paintIcon(slot, entry, title);
+        }
+        if (managing) renderManager(entries, target?.id);
+    }
+    function mark(row) {
+        if (row?.matches(ROW) && row.parentElement === chat) dirty.add(row);
+    }
+    function markMounted() {
+        if (chat) for (const row of chat.children) mark(row);
+    }
+    function recordsChanged(records) {
+        const editor = document.getElementById('curEditTextarea');
+        if (activeEditor !== editor) {
+            if (selected.has('st:mes_edit')) markMounted();
+            mark(editor?.closest(ROW));
+            activeEditor = editor;
+            dirtyCurrent = true;
+        }
+        for (const rec of records) {
+            const el = rec.target;
+            if (el === chat) {
+                for (const node of rec.addedNodes) if (node.nodeType === 1) mark(node);
+                if (rec.removedNodes.length) {
+                    for (const node of rec.removedNodes) {
+                        if (projected.has(node) && node.parentElement !== chat) projectRow(node, []);
+                        dirty.delete(node);
+                    }
+                }
+                dirtyCurrent = true;
+                continue;
+            }
+            const body = el.closest('.mes_text,.mes_reasoning_content');
+            if (body && editor?.parentElement !== body) continue;
+            const row = el.closest(ROW);
+            if (!row || row.parentElement !== chat) continue;
+            if (el !== row && !el.closest(FLOOR_ACTION_REGION)) {
+                // Text/HTML token updates can be very frequent. A new header or
+                // toolbar is structural; its detached message body is not.
+                if (el.closest('.mes_reasoning')) continue;
+                if (rec.type === 'attributes' && !el.matches('.mes_block,.ch_name,.mes_reasoning_details')) continue;
+            }
+            mark(row);
+        }
+        schedule();
+    }
+    const observer = new MutationObserver(recordsChanged);
+    const hostObserver = new MutationObserver(() => {
+        if (selected.size) markMounted();
+        invalidate();
+    });
+    const resize = new ResizeObserver(() => schedule());
+    function observe() {
+        observer.disconnect();
+        hostObserver.disconnect();
+        if (!chat || (!selected.size && !managing)) return;
+        observer.observe(chat, { childList: true, subtree: true, attributes: true, attributeFilter: [
+            'class','style','title','aria-label','aria-pressed','aria-disabled','disabled','hidden','open','mesid','swipeid',
+            'is_system','bookmark_link','data-media-display','data-index','data-running','data-action','data-command','data-i18n',
+            'data-message-role','data-has-content','data-reasoning-state','data-tooltip','inert','aria-hidden',
+        ] });
+        hostObserver.observe(document.body, { attributes: true, attributeFilter: ['class','data-generating','data-swiping'] });
+    }
+    function invalidate() { dirtyCurrent = true; schedule(); }
+    function connect() {
+        const next = document.getElementById('chat');
+        if (chat === next) return;
+        chat?.removeEventListener('scroll', schedule);
+        chat?.removeEventListener('load', schedule, true);
+        chat?.removeEventListener('toggle', schedule, true);
+        resize.disconnect();
+        for (const node of hidden.keys()) restore(node);
+        projected.clear(); dirty.clear();
+        chat = next;
+        activeEditor = document.getElementById('curEditTextarea');
+        currentRow = null;
+        if (chat) {
+            chat.addEventListener('scroll', schedule, { passive: true });
+            chat.addEventListener('load', schedule, true);
+            chat.addEventListener('toggle', schedule, true);
+            resize.observe(chat);
+            if (selected.size) markMounted();
+        }
+        observe();
+        invalidate();
+    }
+    function createSlot(key, title) {
+        const slot = document.createElement('button');
+        slot.type = 'button';
+        slot.className = 'slot floor-slot';
+        slot.dataset.floorKey = key;
+        slot.disabled = true;
+        slot.title = title;
+        let gesture;
+        function capture() {
+            const target = address(middleRow(chat, currentRow));
+            const entry = target && findFloorAction(target.row, key);
+            return { target, source: entry?.source, editor: entry?.editor, revision };
+        }
+        slot.addEventListener('pointerdown', event => {
+            if (event.isPrimary && event.button === 0) gesture = capture();
+        });
+        slot.addEventListener('pointercancel', () => { gesture = { target: null }; });
+        slot.addEventListener('keydown', event => {
+            if (!event.repeat && (event.key === 'Enter' || event.key === ' ')) gesture = capture();
+        });
+        slot.addEventListener('click', event => {
+            event.stopPropagation();
+            const pinned = gesture || capture();
+            gesture = null;
+            const target = pinned.target;
+            const entry = target && sameAddress(target, address(target.row)) && findFloorAction(target.row, key);
+            if (!pinned.source || pinned.revision !== revision || entry?.source !== pinned.source || entry.editor !== pinned.editor) {
+                notify('这条楼层操作已变化，请重新点选。');
+            } else if (key === 'st:mes_bookmark' && event.shiftKey) {
+                notify('请在楼层原旗标上使用 Shift 替换检查点。');
+            } else {
+                const editorSelector = editFocus.get(key);
+                const editTop = editorSelector ? chat.scrollTop : null;
+                const ctx = getHost();
+                const popups = nativeConfirm.has(key) && ctx.Popup?.util?.popups;
+                const before = popups && new Set(popups);
+                const { shiftKey, ctrlKey, altKey, metaKey, clientX, clientY } = event;
+                pinned.source.dispatchEvent(new MouseEvent('click', {
+                    bubbles: true, composed: true, cancelable: true, view: window, detail: event.detail,
+                    shiftKey, ctrlKey, altKey, metaKey, clientX, clientY,
+                }));
+                const isCurrent = () => !disposed && revision === pinned.revision && sameAddress(target, address(target.row))
+                    && target.row.contains(pinned.source) && (!pinned.editor || target.row.contains(pinned.editor));
+                // These native handlers await their own confirmation before
+                // looking up chat[id]. TT resolves with popup.value after
+                // onClose. Validate there too, including the closing animation.
+                const opened = before && popups.filter(p => !before.has(p) && p.type === ctx.POPUP_TYPE?.CONFIRM);
+                if (opened?.length === 1) {
+                    const popup = opened[0];
+                    const onClose = popup.onClose;
+                    popup.onClose = async function (...args) {
+                        try { await onClose?.apply(this, args); }
+                        finally {
+                            if (this.value && !isCurrent()) {
+                                this.result = this.value = null;
+                                notify('楼层已变化，本次操作已取消。');
+                            }
+                        }
+                    };
+                }
+                // TT focuses the new textarea and only restores the tail row's
+                // scroll position itself. Keep the same reading position on
+                // older messages too, before the browser paints that focus jump.
+                if (editTop !== null && chat.scrollTop !== editTop && sameAddress(target, address(target.row))
+                    && target.row.querySelector(editorSelector)) {
+                    if (ctx.scrollChatSurfaceTo) ctx.scrollChatSurfaceTo({ top: editTop, behavior: 'instant' });
+                    else chat.scrollTop = editTop;
+                }
+            }
+            invalidate();
+        });
+        return slot;
+    }
+    function mountSlots() {
+        for (const [key, slot] of slots) if (!selected.has(key)) { slot.remove(); slots.delete(key); }
+        const firstFloat = list.querySelector(':scope > :not(.floor-slot)');
+        for (const [key,title] of selected) {
+            let slot = slots.get(key);
+            if (!slot) { slot = createSlot(key, title); slots.set(key, slot); }
+            list.insertBefore(slot, firstFloat);
+        }
+    }
+    mountSlots();
+    connect();
+    const ctx = getHost();
+    const events = ['CHAT_CHANGED','MESSAGE_SWIPED','MESSAGE_UPDATED','MESSAGE_DELETED','GENERATION_ENDED','SETTINGS_UPDATED']
+        .map(name => ctx.eventTypes?.[name]).filter(Boolean);
+    function hostChanged() { connect(); invalidate(); }
+    for (const name of events) ctx.eventSource?.on(name, hostChanged);
+    const identityEvents = ['CHAT_CHANGED','GENERATION_STARTED','MESSAGE_SWIPED'].map(n => ctx.eventTypes?.[n]).filter(Boolean);
+    const disarm = () => { revision++; };
+    for (const name of identityEvents) ctx.eventSource?.on(name, disarm);
+    window.visualViewport?.addEventListener('scroll', schedule);
+    window.visualViewport?.addEventListener('resize', schedule);
+    return {
+        get size() { return selected.size; },
+        get choices() { return selected; },
+        connect, mountSlots,
+        setOpen(value) {
+            if (value === open) return;
+            open = value;
+            if (open) invalidate();
+        },
+        setManaging(value) { if (!disposed) { managing = value; observe(); invalidate(); } },
+        select(key, title, enabled) {
+            if (enabled) selected.set(key, title);
+            else selected.delete(key);
+            writeConfig({ floorActions: [...selected].map(([key,label]) => ({ key, label })) });
+            mountSlots();
+            observe();
+            markMounted();
+            invalidate();
+            onChange();
+        },
+        destroy() {
+            disposed = true;
+            cancelAnimationFrame(frame);
+            resize.disconnect(); observer.disconnect(); hostObserver.disconnect();
+            chat?.removeEventListener('scroll', schedule);
+            chat?.removeEventListener('load', schedule, true);
+            chat?.removeEventListener('toggle', schedule, true);
+            for (const name of events) ctx.eventSource?.removeListener(name, hostChanged);
+            for (const name of identityEvents) ctx.eventSource?.removeListener(name, disarm);
+            window.visualViewport?.removeEventListener('scroll', schedule);
+            window.visualViewport?.removeEventListener('resize', schedule);
+            for (const node of hidden.keys()) restore(node);
+        },
+    };
+}

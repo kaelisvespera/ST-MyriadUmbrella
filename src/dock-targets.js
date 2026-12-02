@@ -31,6 +31,27 @@ export function actionTarget(element) {
     return element.querySelector(actions) || element;
 }
 
+function targetSelector(value) {
+    if (value.elementId) return '#' + CSS.escape(value.elementId);
+    return value.scriptId ? `[script_id="${CSS.escape(value.scriptId)}"]${value.classSelector || ''}` : value.classSelector;
+}
+
+// A missing plugin can stay in the saved settings for months. During a
+// streamed reply, retry a lookup only if a matching element was added or
+// removed (e.g. a previously ambiguous selector became unique).
+export function mayChangeFloatingTarget(records, fingerprint) {
+    if (!fingerprint) return false;
+    const selector = targetSelector(fingerprint);
+    if (!selector) return false;
+    for (const record of records) {
+        if (record.type !== 'childList' || !record.target.closest?.('.mes_text,.mes_reasoning_content')) return true;
+        for (const group of [record.addedNodes, record.removedNodes]) for (const node of group) {
+            if (node.nodeType === 1 && (node.matches(selector) || (node.childElementCount && node.querySelector(selector)))) return true;
+        }
+    }
+    return false;
+}
+
 export function findTarget(value, documentRef = document) {
     if (value.elementId === 'tw-jm-reader') return documentRef.getElementById(value.elementId)?.shadowRoot?.getElementById('orb') || null;
     if (value.elementId === 'bbi-app-host') return documentRef.getElementById(value.elementId)?.shadowRoot?.querySelector('.bbi-root[data-theme] > .bbi-orb[role="button"][aria-label="打开柏宝绘"]') || null;
@@ -38,9 +59,7 @@ export function findTarget(value, documentRef = document) {
         const element = documentRef.getElementById(value.elementId);
         return element?.closest?.(redBirdPanels) ? null : element;
     }
-    const selector = value.scriptId
-        ? `[script_id="${CSS.escape(value.scriptId)}"]${value.classSelector || ''}`
-        : value.classSelector;
+    const selector = targetSelector(value);
     if (!selector) return null;
     const matches = Array.from(documentRef.querySelectorAll(selector)).filter(element => !element.closest(redBirdPanels)
         && (!value.title || clean(element.getAttribute('title') || element.getAttribute('aria-label')) === value.title));

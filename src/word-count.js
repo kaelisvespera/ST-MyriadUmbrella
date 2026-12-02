@@ -1137,15 +1137,20 @@ function mainLogic() {
 
     const scan = () => root.querySelectorAll('.mes[mesid]').forEach(injectButton);
     const observer = new MutationObserver(records => {
+        const changed = new Set();
         for (const record of records) {
             if (!record.addedNodes.length) continue;
+            // Streaming replaces text and markup inside the body. The action
+            // belongs to the message header (or beside the body in older hosts).
+            if (record.target.closest?.('.mes_text,.mes_reasoning')) continue;
             const row = record.target.closest?.('.mes[mesid]');
-            if (row) injectButton(row);
+            if (row) { changed.add(row); continue; }
             for (const node of record.addedNodes) {
-                if (node.matches?.('.mes[mesid]')) injectButton(node);
-                node.querySelectorAll?.('.mes[mesid]').forEach(injectButton);
+                if (node.matches?.('.mes[mesid]')) changed.add(node);
+                else node.querySelectorAll?.('.mes[mesid]').forEach(el => changed.add(el));
             }
         }
+        for (const row of changed) if (root.contains(row)) injectButton(row);
     });
     observer.observe(root, { childList: true, subtree: true });
     root.addEventListener('click', onClick);

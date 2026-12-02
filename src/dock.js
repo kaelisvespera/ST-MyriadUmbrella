@@ -1,11 +1,12 @@
 import { BALL_SIZE, DOCK_Z_INDEX, HUB_SIZE, RAIL_PADDING, SLOT_GAP, SLOT_SIZE, layoutDock, settleDock } from './dock-geometry.js';
-import { actionTarget, findTarget, fingerprint, floatingTarget, holdTarget, placeTarget, releaseTarget, suppressCoordinateStart, targetKey } from './dock-targets.js';
+import { actionTarget, findTarget, fingerprint, floatingTarget, holdTarget, mayChangeFloatingTarget, placeTarget, releaseTarget, suppressCoordinateStart, targetKey } from './dock-targets.js';
 import { activateCompatibleTarget, dockCompatibility, dropCompatibleTarget, prepareCompatibleTarget, NATIVE_DOCK_EVENT, REQUEST_BADGE } from './dock-compat.js';
 import { readConfig, writeConfig } from './config.js';
 import { notify } from './host.js';
 import { bindPressActions } from './press.js';
 import { icons, shadowHost, bindDialogViewport } from './ui.js';
 import { installSyncStatus } from './sync-status.js';
+import { floorSourceCss, installFloorActions } from './floor-action-dock.js';
 
 const POSITION_KEY = 'st-tavern-tools-position';
 // Mobile ST fixes body while html establishes the fixed-position containing
@@ -34,7 +35,10 @@ const css = `
     @media(prefers-reduced-motion:reduce){.slot[data-busy]::after{animation:none;opacity:.2}}
     .slot:hover,.slot:focus-visible{outline:1px solid color-mix(in srgb,var(--tt-accent) 45%,transparent);outline-offset:0}
     .slot[hidden]{display:none}
-    .empty{position:absolute;width:${SLOT_SIZE}px;height:${SLOT_SIZE}px;border-radius:50%;font-size:22px;padding:0;pointer-events:auto}
+    .floor-slot,.empty{display:grid;place-items:center;flex:none;width:${SLOT_SIZE}px;height:${SLOT_SIZE}px;border-radius:50%;padding:0;color:var(--tt-ink);border:1px solid var(--tt-border);font-size:12px;line-height:1}
+    .floor-slot.has-glyph{font-size:17px}.floor-slot[aria-pressed=true]{background:var(--tt-ink)!important;color:var(--tt-surface)}
+    .empty{font-size:22px}.floor-label{position:absolute;white-space:nowrap;padding:2px 7px;background:var(--tt-surface);border:1px solid var(--tt-border);border-radius:8px;font-size:12px}
+    .floor-choices{margin:12px 0}.floor-choices label{justify-content:space-between;border-bottom:1px solid var(--tt-border);padding:3px 0}.floor-choices input{width:18px;height:18px}
     .manager-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--tt-border)}
     .manager-row small{display:block;overflow-wrap:anywhere;opacity:.72}
     dialog{pointer-events:auto}
@@ -80,14 +84,15 @@ export function installDock({ onDrop } = {}) {
     const nativeTouchStyle = document.createElement('style');
     // The original badge's pointer handlers need touch panning disabled before
     // pointerdown, including when the badge appears after the dock starts.
-    nativeTouchStyle.textContent = `${REQUEST_BADGE}{touch-action:none!important}`;
+    nativeTouchStyle.textContent = `${REQUEST_BADGE}{touch-action:none!important}${floorSourceCss}`;
     document.head.append(nativeTouchStyle);
-    root.innerHTML += '<div class="rail closed" aria-hidden="true"></div><div class="list" role="group" aria-label="已收纳的悬浮球" hidden></div><button type="button" class="hub" aria-label="点击展开收纳；长按管理"></button><button type="button" class="empty" aria-label="添加悬浮球" title="添加悬浮球" hidden>+</button><div class="pick-note" hidden>点一下要收纳的悬浮球 <button type="button">取消</button></div>';
+    root.innerHTML += '<div class="rail closed" aria-hidden="true"></div><div id="dock-list" class="list" role="group" aria-label="已收纳的操作和悬浮球" hidden><button type="button" class="empty" aria-label="添加收纳项" title="添加收纳项">+</button></div><span class="floor-label" hidden></span><button type="button" class="hub" aria-controls="dock-list" aria-label="点击展开收纳；长按管理"></button><div class="pick-note" hidden>点一下要收纳的悬浮球 <button type="button" data-floors>选择楼层按钮</button> <button type="button" data-cancel>取消</button></div>';
     document.body.append(host);
     const rail = root.querySelector('.rail');
     const hub = root.querySelector('.hub');
     const list = root.querySelector('.list');
     const empty = root.querySelector('.empty');
+    const floorLabel = root.querySelector('.floor-label');
     const pickNote = root.querySelector('.pick-note');
     hub.innerHTML = icons.umbrella;
     const cleanupSync = installSyncStatus(busy => {
@@ -112,6 +117,7 @@ export function installDock({ onDrop } = {}) {
     let manager = null;
     const bindings = new Map();
     const slots = new Map();
+    const floors = installFloorActions({ list, label: floorLabel, renderManager: renderFloorChoices, onChange: paint });
     const viewport = () => {
         const view = window.visualViewport;
         return { width: view?.width || innerWidth, height: view?.height || innerHeight, left: view?.offsetLeft || 0, top: view?.offsetTop || 0 };
@@ -142,7 +148,7 @@ export function installDock({ onDrop } = {}) {
     }
     function paint() {
         const view = viewport();
-        const count = bindings.size;
+        const count = bindings.size + floors.size + 1;
         const layout = layoutDock({ ...view, ...position, open, count });
         const x = view.left + layout.hub.x;
         const y = view.top + layout.hub.y;
@@ -153,10 +159,14 @@ export function installDock({ onDrop } = {}) {
         hub.setAttribute('aria-expanded', String(open));
         Object.assign(rail.style, { left: `${Math.max(view.left, x - RAIL_PADDING)}px`, top: `${view.top + layout.columnTop - RAIL_PADDING}px`, width: `${HUB_SIZE + RAIL_PADDING * 2}px`, height: `${layout.columnHeight + RAIL_PADDING * 2}px` });
         rail.classList.toggle('closed', !open);
-        list.hidden = !open || !count;
+        list.hidden = !open;
         Object.assign(list.style, { left: `${listX}px`, top: `${view.top + layout.listTop}px`, height: `${layout.listHeight}px` });
-        empty.hidden = !open || count > 0;
-        Object.assign(empty.style, { left: `${listX}px`, top: `${view.top + layout.listTop}px`, height: `${Math.min(SLOT_SIZE, layout.listHeight)}px` });
+        floors.setOpen(open);
+        floorLabel.hidden = !open || !floors.size;
+        floorLabel.style.top = `${y + 5}px`;
+        const leftHalf = layout.hub.x < view.width / 2;
+        floorLabel.style.left = `${leftHalf ? x + HUB_SIZE + 8 : x - 8}px`;
+        floorLabel.style.transform = leftHalf ? '' : 'translateX(-100%)';
         scheduleAlign();
     }
     function release(key, point, pointer) {
@@ -226,7 +236,7 @@ export function installDock({ onDrop } = {}) {
         renderItems();
     }
     function renderItems() {
-        list.replaceChildren();
+        for (const slot of slots.values()) slot.remove();
         slots.clear();
         for (const item of items) {
             if (slots.has(item.key)) continue;
@@ -296,7 +306,7 @@ export function installDock({ onDrop } = {}) {
             slot.addEventListener('pointerup', finishItemDrag);
             slot.addEventListener('pointercancel', finishItemDrag);
             slots.set(item.key, slot);
-            list.append(slot);
+            list.insertBefore(slot, empty);
         }
         bindItems();
     }
@@ -321,7 +331,8 @@ export function installDock({ onDrop } = {}) {
         renderManager();
     }
     function pick(value = true) { picking = value; pickNote.hidden = !value; }
-    pickNote.querySelector('button').addEventListener('click', () => pick(false));
+    pickNote.querySelector('[data-cancel]').addEventListener('click', () => pick(false));
+    pickNote.querySelector('[data-floors]').addEventListener('click', () => { pick(false); showManager(); });
     empty.addEventListener('click', () => pick());
 
     function renderManager() {
@@ -345,17 +356,48 @@ export function installDock({ onDrop } = {}) {
         }
     }
     let disposeManagerViewport = null;
+    let choiceSignature = '';
+    function renderFloorChoices(entries, id) {
+        if (!manager) return;
+        const area = manager.querySelector('.floor-choices');
+        const choices = new Map(floors.choices);
+        for (const entry of entries) choices.set(entry.key, entry.label);
+        const available = new Set(entries.map(entry => entry.key));
+        const signature = JSON.stringify([id, [...choices], [...floors.choices.keys()], [...available]]);
+        if (signature === choiceSignature) return;
+        choiceSignature = signature;
+        const focused = root.activeElement?.dataset.floorChoice;
+        area.replaceChildren();
+        const title = document.createElement('strong');
+        title.textContent = id == null ? '楼层操作' : `第 ${id} 楼的操作`;
+        area.append(title);
+        if (!choices.size) {
+            const hint = document.createElement('p'); hint.className = 'hint';
+            hint.textContent = '把要操作的消息滚到阅读区中间，即可选择这楼的按钮。';
+            area.append(hint);
+        }
+        for (const [key, name] of choices) {
+            const row = document.createElement('label');
+            row.textContent = name + (available.has(key) ? '' : '（本楼不可用）');
+            const box = document.createElement('input');
+            box.type = 'checkbox'; box.checked = floors.choices.has(key); box.dataset.floorChoice = key;
+            box.addEventListener('change', () => floors.select(key, name, box.checked));
+            row.append(box); area.append(row);
+            if (focused === key) box.focus({ preventScroll: true });
+        }
+    }
     function showManager() {
         if (manager) { manager.focus(); return; }
         manager = document.createElement('dialog');
-        manager.innerHTML = '<h3>管理悬浮球</h3><div data-rows></div><p class="hint">把原球拖入收纳；在栏内横向拖出可解除收纳，上下滑动浏览。</p><div class="actions"><button type="button" data-pick>点选添加</button><button type="button" data-close>完成</button></div>';
+        manager.innerHTML = '<h3>管理收纳</h3><div class="floor-choices"></div><div data-rows></div><p class="hint">勾选要收纳的楼层按钮。原悬浮球也可拖入收纳，横向拖出可移回原处。</p><div class="actions"><button type="button" data-pick>点选添加悬浮球</button><button type="button" data-close>完成</button></div>';
         root.append(manager);
         renderManager();
         manager.querySelector('[data-pick]').addEventListener('click', () => { manager.close(); pick(); });
         manager.querySelector('[data-close]').addEventListener('click', () => manager.close());
         disposeManagerViewport = bindDialogViewport(manager);
-        manager.addEventListener('close', () => { disposeManagerViewport?.(); disposeManagerViewport = null; manager.remove(); manager = null; }, { once: true });
+        manager.addEventListener('close', () => { disposeManagerViewport?.(); disposeManagerViewport = null; manager.remove(); manager = null; choiceSignature = ''; floors.setManaging(false); }, { once: true });
         manager.showModal();
+        floors.setManaging(true);
     }
 
     const toggleHub = () => {
@@ -412,7 +454,9 @@ export function installDock({ onDrop } = {}) {
             releasedPointer = null;
             event.preventDefault(); event.stopImmediatePropagation(); return;
         }
-        if (!picking || event.composedPath().includes(host)) return;
+        if (event.composedPath().includes(host)) return;
+        if (open && floors.size && event.isTrusted && event.target.closest?.('#chat')) { open = false; paint(); }
+        if (!picking) return;
         const element = floatingTarget(event);
         if (!element) return;
         event.preventDefault(); event.stopImmediatePropagation();
@@ -422,7 +466,7 @@ export function installDock({ onDrop } = {}) {
         if (event[NATIVE_DOCK_EVENT]) return;
         releasedPointer = null;
         if (event.composedPath().includes(host)) return;
-        if (open) { open = false; paint(); }
+        if (open && !(floors.size && event.target.closest?.('#chat'))) { open = false; paint(); }
         const target = floatingTarget(event);
         externalDrag = target && !bindingsHas(target) ? { target, x: event.clientX, y: event.clientY, pointerId: event.pointerId } : null;
     };
@@ -472,12 +516,13 @@ export function installDock({ onDrop } = {}) {
         if (rebindTimer) return;
         rebindTimer = setTimeout(() => { rebindTimer = 0; bindItems(); }, 120);
     }
-    const observer = new MutationObserver(() => {
+    const observer = new MutationObserver(records => {
+        floors.connect();
         // Only missing/recreated selected nodes need lookup. Streaming changes
         // in the chat never require re-projecting every docked control.
         if (!items.length || items.every(item => {
             const binding = bindings.get(item.key);
-            return binding && isSourceAvailable(binding.element, binding.control, binding);
+            return binding ? isSourceAvailable(binding.element, binding.control, binding) : !mayChangeFloatingTarget(records, item.fingerprint);
         })) return;
         scheduleRebind();
     });
@@ -505,6 +550,7 @@ export function installDock({ onDrop } = {}) {
             nativeTouchStyle.remove();
             for (const name of pointerStarts) window.removeEventListener(name, onPointerStart, true);
             cleanupSync(); cleanupPress(); observer.disconnect();
+            floors.destroy();
             clearTimeout(rebindTimer); cancelAnimationFrame(layoutFrame);
             for (const key of Array.from(bindings.keys())) release(key);
             document.removeEventListener('click', onClick, true);

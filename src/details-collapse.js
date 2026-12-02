@@ -164,7 +164,7 @@ function observeCollapse(root, chat, frameDocument = null) {
             if (code) pending.add(code);
             if (element.tagName === 'IFRAME') pending.add(element);
         }
-        if (descend) node.querySelectorAll?.(TARGETS).forEach(target => pending.add(target));
+        if (descend && node.firstElementChild) node.querySelectorAll(TARGETS).forEach(target => pending.add(target));
     }
 
     const observer = new MutationObserver(records => {

@@ -11,9 +11,10 @@ export function installRecentChatGroups() {
         + '.recentChatList:has(> .st-tools-recent-header) > .showMoreChats{display:none!important}';
     document.head.append(style);
 
-    function scan() {
+    function scan(lists) {
         for (const list of mounted.keys()) if (!list.isConnected) mounted.delete(list);
-        for (const list of chat.querySelectorAll('.recentChatList')) {
+        for (const list of lists) {
+            if (!chat.contains(list)) continue;
             if (mounted.has(list)) continue;
             const rows = Array.from(list.children).filter(el => el.matches('.recentChat'));
             const groups = new Map();
@@ -82,9 +83,21 @@ export function installRecentChatGroups() {
             list.append(...extras);
         }
     }
-    const observer = new MutationObserver(scan);
+    const observer = new MutationObserver(records => {
+        const lists = new Set();
+        for (const record of records) {
+            const list = record.target.closest('.recentChatList');
+            if (list) { if (!mounted.has(list)) lists.add(list); continue; }
+            for (const node of record.addedNodes) {
+                if (node.nodeType !== 1) continue;
+                if (node.matches('.recentChatList')) lists.add(node);
+                else if (node.childElementCount) node.querySelectorAll('.recentChatList').forEach(el => lists.add(el));
+            }
+        }
+        scan(lists);
+    });
     observer.observe(chat, { childList: true, subtree: true });
-    scan();
+    scan(chat.querySelectorAll('.recentChatList'));
     return () => {
         observer.disconnect();
         for (const [list, restore] of mounted) if (list.isConnected) restore();
