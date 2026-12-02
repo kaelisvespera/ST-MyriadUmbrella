@@ -80,7 +80,7 @@ function paintIcon(slot, entry, label) {
 }
 
 export function installFloorActions({ list, label, renderManager, onChange }) {
-    const selected = new Map();
+    let selected = new Map();
     const saved = readConfig().floorActions;
     for (const item of Array.isArray(saved) ? saved : []) {
         if (typeof item?.key === 'string' && typeof item.label === 'string') selected.set(item.key, item.label);
@@ -242,7 +242,7 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
         function capture() {
             const target = address(middleRow(chat, currentRow));
             const entry = target && findFloorAction(target.row, key);
-            return { target, source: entry?.source, editor: entry?.editor, revision };
+            return { target, source: entry?.source, editor: entry?.editor, revision, order: selected };
         }
         slot.addEventListener('pointerdown', event => {
             if (event.isPrimary && event.button === 0) gesture = capture();
@@ -257,7 +257,7 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
             gesture = null;
             const target = pinned.target;
             const entry = target && sameAddress(target, address(target.row)) && findFloorAction(target.row, key);
-            if (!pinned.source || pinned.revision !== revision || entry?.source !== pinned.source || entry.editor !== pinned.editor) {
+            if (!pinned.source || pinned.order !== selected || pinned.revision !== revision || entry?.source !== pinned.source || entry.editor !== pinned.editor) {
                 notify('这条楼层操作已变化，请重新点选。');
             } else if (key === 'st:mes_bookmark' && event.shiftKey) {
                 notify('请在楼层原旗标上使用 Shift 替换检查点。');
@@ -313,6 +313,11 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
             list.insertBefore(slot, firstFloat);
         }
     }
+    function saveSelection(next) {
+        writeConfig({ floorActions: Array.from(next, ([key, label]) => ({ key, label })) });
+        // A press that started in the previous layout must not activate on release.
+        selected = next;
+    }
     mountSlots();
     connect();
     const ctx = getHost();
@@ -335,10 +340,25 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
             if (open) invalidate();
         },
         setManaging(value) { if (!disposed) { managing = value; observe(); invalidate(); } },
+        move(key, targetKey) {
+            if (disposed || key === targetKey || !selected.has(key) || !selected.has(targetKey)) return false;
+            const keys = [...selected.keys()];
+            const from = keys.indexOf(key), to = keys.indexOf(targetKey);
+            keys.splice(from, 1);
+            keys.splice(to, 0, key);
+            saveSelection(new Map(keys.map(id => [id, selected.get(id)])));
+            const slot = slots.get(key), target = slots.get(targetKey);
+            const focused = list.getRootNode().activeElement === slot;
+            list.insertBefore(slot, from < to ? target.nextSibling : target);
+            if (focused) slot.focus({ preventScroll: true });
+            invalidate();
+            return true;
+        },
         select(key, title, enabled) {
-            if (enabled) selected.set(key, title);
-            else selected.delete(key);
-            writeConfig({ floorActions: [...selected].map(([key,label]) => ({ key, label })) });
+            const next = new Map(selected);
+            if (enabled) next.set(key, title);
+            else next.delete(key);
+            saveSelection(next);
             mountSlots();
             observe();
             markMounted();

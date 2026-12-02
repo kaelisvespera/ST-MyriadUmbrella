@@ -7,8 +7,8 @@ import { bindPressActions } from './press.js';
 import { icons, shadowHost, bindDialogViewport } from './ui.js';
 import { installSyncStatus } from './sync-status.js';
 import { floorSourceCss, installFloorActions } from './floor-action-dock.js';
-import { createDockManager, dockManagerCss, updateGridSample } from './dock-manager.js';
-import { installFloatSort } from './dock-float-sort.js';
+import { createDockManager, createSortControls, dockManagerCss, sortFocus, updateGridSample } from './dock-manager.js';
+import { installDockSort } from './dock-float-sort.js';
 
 const POSITION_KEY = 'st-tavern-tools-position';
 // Mobile ST fixes body while html establishes the fixed-position containing
@@ -407,77 +407,92 @@ export function installDock({ onDrop } = {}) {
             button.addEventListener('click', () => remove(item.key));
             if (sortable) {
                 row.classList.add('sortable');
-                const handle = document.createElement('span'); handle.className = 'sort-handle'; handle.dataset.sortHandle = '';
-                handle.title = '拖动排序'; handle.setAttribute('aria-hidden', 'true');
-                const steps = document.createElement('div'); steps.className = 'sort-steps';
-                for (const [dir, delta, action, arrow] of [['up', -1, '上移', '↑'], ['down', 1, '下移', '↓']]) {
-                    const step = document.createElement('button');
-                    step.type = 'button'; step.dataset.move = dir; step.textContent = arrow;
-                    step.title = action + name; step.setAttribute('aria-label', step.title);
-                    const target = items[index + delta];
-                    step.disabled = !target;
-                    if (target) step.addEventListener('click', () => moveItem(item.key, target.key));
-                    steps.append(step);
-                }
+                const { handle, steps } = createSortControls(name, items[index - 1]?.key, items[index + 1]?.key, target => moveItem(item.key, target));
                 row.append(handle, label, steps, button);
             } else row.append(label, button);
             rows.append(row);
             if (focusKey === item.key) {
-                const controls = [...row.querySelectorAll('[data-move]:enabled')];
-                restoreFocus = focused.dataset.move
-                    ? controls.find(control => control.dataset.move === focused.dataset.move) || controls[0] || button
-                    : button;
+                restoreFocus = sortFocus(row, focused.dataset.move, button);
             }
         }
         restoreFocus?.focus({ preventScroll: movedKey !== focusKey });
     }
     let disposeManagerViewport = null;
     let choiceSignature = '';
-    function renderFloorChoices(entries, id) {
+    let floorView;
+    function moveFloor(key, targetKey) {
+        if (!manager?.open || !floorView || !floors.move(key, targetKey)) return;
+        // Update arrow neighbours before another keypress or tap can reuse the old order.
+        renderFloorChoices(floorView.entries, floorView.id, key);
+        const keys = [...floors.choices.keys()];
+        manager.querySelector('[data-floor-sort-status]').textContent =
+            `${floors.choices.get(key)}已移至第 ${keys.indexOf(key) + 1} 位，共 ${keys.length} 个楼层按钮。`;
+    }
+    function renderFloorChoices(entries, id, movedKey) {
         if (!manager) return;
+        floorView = { entries, id };
         const area = manager.querySelector('.floor-choices');
         const choices = new Map(floors.choices);
         for (const entry of entries) choices.set(entry.key, entry.label);
         const available = new Set(entries.map(entry => entry.key));
-        const signature = JSON.stringify([id, [...choices], [...floors.choices.keys()], [...available]]);
+        const selected = [...floors.choices.keys()];
+        const signature = JSON.stringify([id, [...choices], selected, [...available]]);
         if (signature === choiceSignature) return;
         choiceSignature = signature;
-        const focused = root.activeElement?.dataset.floorChoice;
-        area.replaceChildren();
-        const heading = document.createElement('div'); heading.className = 'panel-heading';
-        const title = document.createElement('strong'); title.textContent = '选择收纳的按钮';
-        const floor = document.createElement('span'); floor.className = 'floor-context';
-        floor.textContent = id == null ? '无目标楼层' : `第 ${id} 楼`;
-        heading.append(title, floor); area.append(heading);
-        if (!choices.size) {
-            const hint = document.createElement('p'); hint.className = 'manager-empty';
-            hint.textContent = id == null ? '把消息滚到阅读区中间，再来选择这楼的按钮。' : '这一楼没有可收纳的按钮。';
-            area.append(hint);
-            return;
-        }
-        const list = document.createElement('div'); list.className = 'choice-list'; area.append(list);
+        const focused = root.activeElement;
+        const focusKey = area.contains(focused) ? focused.dataset.floorChoice ?? focused.closest('[data-item-key]')?.dataset.itemKey : null;
+        let restoreFocus;
+        area.querySelector('.panel-heading').hidden = false;
+        area.querySelector('.floor-context').textContent = id == null ? '无目标楼层' : `第 ${id} 楼`;
+        area.querySelector('[data-floor-sort-hint]').hidden = selected.length < 2;
+        const hint = area.querySelector('[data-floor-empty]');
+        hint.hidden = Boolean(choices.size);
+        if (!choices.size) hint.textContent = id == null ? '把消息滚到阅读区中间，再来选择这楼的按钮。' : '这一楼没有可收纳的按钮。';
+        const list = area.querySelector('[data-floor-rows]');
+        list.hidden = !choices.size;
+        const rows = document.createDocumentFragment();
+        // Map insertion order puts the saved selections first, followed by the other available actions.
+        let index = 0;
         for (const [key, name] of choices) {
-            const row = document.createElement('label');
-            const text = document.createElement('span'); text.textContent = name;
+            const row = document.createElement('div'); row.className = 'floor-choice';
+            const label = document.createElement('label');
+            const text = document.createElement('span'); text.className = 'choice-name'; text.textContent = name;
             if (!available.has(key)) {
                 const state = document.createElement('small'); state.textContent = '本楼不可用'; text.append(state);
             }
             const box = document.createElement('input');
             box.type = 'checkbox'; box.checked = floors.choices.has(key); box.dataset.floorChoice = key;
             box.addEventListener('change', () => floors.select(key, name, box.checked));
-            row.append(text, box); list.append(row);
-            if (focused === key) box.focus({ preventScroll: true });
+            const check = document.createElement('span'); check.className = 'choice-check'; check.append(box);
+            label.append(text, check); row.append(label);
+            if (box.checked) {
+                row.dataset.itemKey = key;
+                if (selected.length > 1) {
+                    row.classList.add('sortable');
+                    const { handle, steps } = createSortControls(name, selected[index - 1], selected[index + 1], target => moveFloor(key, target));
+                    row.prepend(handle); row.append(steps);
+                }
+            }
+            rows.append(row);
+            if (focusKey === key) restoreFocus = sortFocus(row, focused.dataset.move, box);
+            index++;
         }
+        list.replaceChildren(rows);
+        restoreFocus?.focus({ preventScroll: focusKey !== movedKey });
     }
     function showManager() {
         if (manager) { manager.focus(); return; }
         manager = createDockManager(dockConfig, setGridSize, pick);
         root.append(manager);
         renderManager();
-        const disposeSort = installFloatSort(manager, moveItem);
+        const disposeFloatSort = installDockSort(manager, manager.querySelector('[data-rows]'), moveItem);
+        const disposeFloorSort = installDockSort(manager, manager.querySelector('[data-floor-rows]'), moveFloor);
         // Keep the header at the same height when changing to a shorter tab.
         disposeManagerViewport = bindDialogViewport(manager, 720);
-        manager.addEventListener('close', () => { disposeSort(); disposeManagerViewport?.(); disposeManagerViewport = null; manager.remove(); manager = null; choiceSignature = ''; floors.setManaging(false); }, { once: true });
+        manager.addEventListener('close', () => {
+            disposeFloorSort(); disposeFloatSort(); disposeManagerViewport?.(); disposeManagerViewport = null;
+            manager.remove(); manager = null; choiceSignature = ''; floorView = null; floors.setManaging(false);
+        }, { once: true });
         manager.showModal();
         floors.setManaging(true);
         paint();

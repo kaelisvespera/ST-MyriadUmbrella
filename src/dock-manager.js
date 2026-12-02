@@ -25,8 +25,14 @@ export const dockManagerCss = `
     .floor-context,.source-state{font-size:12px;font-weight:500;padding:2px 8px;border-radius:7px;background:var(--wash);border:1px solid var(--divider)}
     .choice-list,.float-list:not(:empty){border:1px solid var(--divider);border-radius:11px;overflow:hidden}
     .choice-list label,.manager-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;min-height:46px;margin:0;overflow-wrap:anywhere}
-    .choice-list label+label,.manager-row+.manager-row{border-top:1px solid var(--divider)}
-    .choice-list label{cursor:pointer}.choice-list label:has(:checked){background:var(--wash)}
+    .floor-choice+.floor-choice,.manager-row+.manager-row{border-top:1px solid var(--divider)}
+    .choice-list label{cursor:pointer}.floor-choice[data-item-key]{background:var(--wash)}
+    .floor-choice.sortable{display:grid;grid-template-columns:32px minmax(0,1fr) auto 32px;align-items:center;gap:4px;padding:3px 6px}
+    .floor-choice.sortable label{display:contents}
+    .floor-choice.sortable .sort-handle{grid-area:1/1}
+    .floor-choice.sortable .choice-name{grid-area:1/2;display:flex;flex-direction:column;justify-content:center;min-height:40px;overflow-wrap:anywhere}
+    .floor-choice.sortable .sort-steps{grid-area:1/3}
+    .floor-choice.sortable .choice-check{grid-area:1/4;display:grid;place-items:center;min-height:40px}
     .choice-list input{margin:0;width:19px;height:19px;flex:none;accent-color:var(--tt-ink)}
     .choice-list small,.manager-row small{display:block;font-size:12px;opacity:.8;overflow-wrap:anywhere}
     .manager-row button,.panel-heading [data-pick]{flex:none;min-height:38px;border-radius:8px}
@@ -37,7 +43,7 @@ export const dockManagerCss = `
     .sort-handle:active{cursor:grabbing}.sort-source{background:var(--wash)}
     .sort-before{box-shadow:inset 0 3px var(--tt-ink)}.sort-after{box-shadow:inset 0 -3px var(--tt-ink)}
     .sort-steps{display:flex;align-items:center;gap:2px}
-    .sort-steps button{width:34px;min-height:40px;padding:0;text-decoration:none;font-size:17px;background:var(--wash)}
+    .sort-steps button{width:34px;min-height:40px;border:0;border-radius:8px;padding:0;text-decoration:none;font-size:17px;background:var(--wash)}
     .sort-steps button:focus-visible{outline-offset:-2px}
     .manager-row.sortable [data-remove]{padding:4px;min-height:40px}
     .sort-hint{margin:0 0 8px;font-size:12px;opacity:.8}
@@ -46,6 +52,27 @@ export const dockManagerCss = `
     .manager-empty{margin:0;padding:12px;font-size:13px;line-height:1.55}
     @media(max-width:350px),(max-height:490px){.manager-body{padding:10px 12px}.manager-head{padding:7px 12px}.layout-card{padding:8px 10px}.manager-tabs{margin-top:6px}}
 `;
+
+export function createSortControls(name, previous, next, moveTo) {
+    const handle = document.createElement('span'); handle.className = 'sort-handle'; handle.dataset.sortHandle = '';
+    handle.title = '拖动排序'; handle.setAttribute('aria-hidden', 'true');
+    const steps = document.createElement('div'); steps.className = 'sort-steps';
+    for (const [direction, key, action, arrow] of [['up', previous, '上移', '↑'], ['down', next, '下移', '↓']]) {
+        const step = document.createElement('button');
+        step.type = 'button'; step.dataset.move = direction; step.textContent = arrow;
+        step.title = action + name; step.setAttribute('aria-label', step.title);
+        step.disabled = key == null;
+        if (!step.disabled) step.addEventListener('click', () => moveTo(key));
+        steps.append(step);
+    }
+    return { handle, steps };
+}
+
+export function sortFocus(row, direction, fallback) {
+    if (!direction) return fallback;
+    const enabled = [...row.querySelectorAll('[data-move]:enabled')];
+    return enabled.find(button => button.dataset.move === direction) || enabled[0] || fallback;
+}
 
 export function createDockManager(config, setGridSize, startPick) {
     const dialog = document.createElement('dialog');
@@ -62,7 +89,13 @@ export function createDockManager(config, setGridSize, startPick) {
                 <button type="button" role="tab" id="floor-tab" aria-controls="floor-panel" aria-selected="true">楼层按钮</button>
                 <button type="button" role="tab" id="float-tab" aria-controls="float-panel" aria-selected="false" tabindex="-1">悬浮球</button>
             </div>
-            <section class="manager-panel floor-choices" id="floor-panel" role="tabpanel" aria-labelledby="floor-tab"></section>
+            <section class="manager-panel floor-choices" id="floor-panel" role="tabpanel" aria-labelledby="floor-tab">
+                <div class="panel-heading" hidden><strong>选择收纳的按钮</strong><span class="floor-context"></span></div>
+                <p class="sort-hint" data-floor-sort-hint hidden>拖动手柄，或点上下箭头调整已收纳按钮的顺序。</p>
+                <div class="choice-list" data-floor-rows hidden></div>
+                <p class="manager-empty" data-floor-empty hidden></p>
+                <span class="sort-status" role="status" data-floor-sort-status></span>
+            </section>
             <section class="manager-panel" id="float-panel" role="tabpanel" aria-labelledby="float-tab" hidden>
                 <div class="panel-heading"><strong>已收纳的悬浮球</strong><button type="button" data-pick>＋ 添加悬浮球</button></div>
                 <p class="sort-hint" data-sort-hint hidden>拖动左侧手柄，或点上下箭头调整顺序。</p>

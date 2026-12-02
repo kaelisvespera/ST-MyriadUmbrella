@@ -1,5 +1,5 @@
-export function installFloatSort(dialog, onMove) {
-    const list = dialog.querySelector('[data-rows]');
+export function installDockSort(dialog, list, onMove) {
+    const panel = list.closest('[role="tabpanel"]');
     const body = dialog.querySelector('.manager-body');
     const tabs = dialog.querySelector('.manager-tabs');
     const win = dialog.ownerDocument.defaultView;
@@ -14,6 +14,7 @@ export function installFloatSort(dialog, onMove) {
         const id = event.pointerId;
         const root = list.getRootNode();
         const listeners = new AbortController();
+        const changes = new MutationObserver(cancel);
         const options = { signal: listeners.signal };
         let x = event.clientX, y = event.clientY;
         const startY = y;
@@ -36,6 +37,7 @@ export function installFloatSort(dialog, onMove) {
         }
         function cancel() {
             listeners.abort();
+            changes.disconnect();
             win.cancelAnimationFrame(frame);
             mark(null);
             source.classList.remove('sort-source');
@@ -76,6 +78,10 @@ export function installFloatSort(dialog, onMove) {
 
         cancelDrag = cancel;
         list.setPointerCapture(id);
+        // Switching tabs or rebuilding choices invalidates this gesture, even
+        // if a row with the same key is visible again before pointerup.
+        changes.observe(list, { childList: true });
+        if (panel) changes.observe(panel, { attributes: true, attributeFilter: ['hidden'] });
         list.addEventListener('pointermove', move, options);
         list.addEventListener('pointerup', finish, options);
         list.addEventListener('pointercancel', e => { if (e.pointerId === id) cancel(); }, options);
