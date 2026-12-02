@@ -66,7 +66,10 @@ function paintIcon(slot, entry, label) {
     // Read only the displayed glyph and font, never copy markup or handlers.
     const icon = source?.querySelector('i,[class*="fa-"]') || source;
     const style = icon && getComputedStyle(icon, '::before');
-    const nativeGlyph = style?.content?.match(/^["'](.+)["']$/)?.[1];
+    // TT appends a CSS alternative after the quoted glyph: content: "…" / "".
+    // Only the first string is visible. Complex content uses the normal fallback.
+    const content = style?.content?.match(/^"([^"\\]+)"(?=\s*\/|$)|^'([^'\\]+)'(?=\s*\/|$)/u);
+    const nativeGlyph = content?.[1] || content?.[2];
     const fa = !nativeGlyph && knownGlyphs[slot.dataset.floorKey] && getComputedStyle(slot).getPropertyValue('--fa-style-family-classic');
     const glyph = nativeGlyph || (fa && knownGlyphs[slot.dataset.floorKey]);
     const text = glyph || Array.from(label).slice(0, 2).join('');

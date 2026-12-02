@@ -7,6 +7,7 @@ import { bindPressActions } from './press.js';
 import { icons, shadowHost, bindDialogViewport } from './ui.js';
 import { installSyncStatus } from './sync-status.js';
 import { floorSourceCss, installFloorActions } from './floor-action-dock.js';
+import { createDockManager, dockManagerCss, updateGridSample } from './dock-manager.js';
 
 const POSITION_KEY = 'st-tavern-tools-position';
 // Mobile ST fixes body while html establishes the fixed-position containing
@@ -28,7 +29,8 @@ const css = `
     .hub[data-sync=busy]::after{animation:sync-pulse 900ms ease-in-out infinite}@keyframes sync-pulse{0%,100%{opacity:.65}50%{opacity:1}}
     @media(prefers-reduced-motion:reduce){.hub[data-sync=busy]::after{animation:none}}
     .hub[aria-expanded=false][data-edge=left]::after{right:5px}.hub[aria-expanded=false][data-edge=right]::after{left:5px}
-    .list{position:absolute;width:${SLOT_SIZE}px;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;pointer-events:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:${SLOT_GAP}px}.list::-webkit-scrollbar{display:none}
+    .list{position:absolute;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;pointer-events:auto;overscroll-behavior:contain;display:grid;grid-auto-rows:${SLOT_SIZE}px;align-content:start;gap:${SLOT_GAP}px;scroll-snap-type:y mandatory}.list::-webkit-scrollbar{display:none}
+    .list>button{scroll-snap-align:start}
     .slot{display:block;position:relative;flex:none;width:${SLOT_SIZE}px;height:${SLOT_SIZE}px;padding:0;border:0;border-radius:50%;background:transparent!important;touch-action:pan-y}
     .slot[data-busy]::after{content:'';position:absolute;inset:${(SLOT_SIZE - BALL_SIZE) / 2}px;border-radius:50%;pointer-events:none;box-shadow:0 0 3px var(--tt-working-color);animation:dock-breathe 1.4s ease-in-out infinite}
     @keyframes dock-breathe{0%,100%{opacity:.12}50%{opacity:.42}}
@@ -37,10 +39,8 @@ const css = `
     .slot[hidden]{display:none}
     .floor-slot,.empty{display:grid;place-items:center;flex:none;width:${SLOT_SIZE}px;height:${SLOT_SIZE}px;border-radius:50%;padding:0;color:var(--tt-ink);border:1px solid var(--tt-border);font-size:12px;line-height:1}
     .floor-slot.has-glyph{font-size:17px}.floor-slot[aria-pressed=true]{background:var(--tt-ink)!important;color:var(--tt-surface)}
-    .empty{font-size:22px}.floor-label{position:absolute;white-space:nowrap;padding:2px 7px;background:var(--tt-surface);border:1px solid var(--tt-border);border-radius:8px;font-size:12px}
-    .floor-choices{margin:12px 0}.floor-choices label{justify-content:space-between;border-bottom:1px solid var(--tt-border);padding:3px 0}.floor-choices input{width:18px;height:18px}
-    .manager-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--tt-border)}
-    .manager-row small{display:block;overflow-wrap:anywhere;opacity:.72}
+    .empty{font-size:22px}.floor-label{position:absolute;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:2px 7px;background:var(--tt-surface);border:1px solid var(--tt-border);border-radius:8px;font-size:12px}
+    ${dockManagerCss}
     dialog{pointer-events:auto}
     .pick-note{position:absolute;left:50%;top:20px;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px);padding:10px 14px;background:var(--tt-surface);border:1px solid var(--tt-border);border-radius:12px;pointer-events:auto}
 `;
@@ -103,7 +103,8 @@ export function installDock({ onDrop } = {}) {
     });
     let position = { x: window.innerWidth - HUB_SIZE, y: 100, edge: 'right' };
     try { Object.assign(position, JSON.parse(localStorage.getItem(POSITION_KEY) || '{}')); } catch { /* device-local position is disposable */ }
-    let items = readConfig().dockItems;
+    let dockConfig = readConfig();
+    let items = dockConfig.dockItems;
     let open = false;
     let gesture = null;
     let dragged = false;
@@ -149,25 +150,42 @@ export function installDock({ onDrop } = {}) {
     function paint() {
         const view = viewport();
         const count = bindings.size + floors.size + 1;
-        const layout = layoutDock({ ...view, ...position, open, count });
+        const layout = layoutDock({ ...view, ...position, open, count, dockColumns: dockConfig.dockColumns, dockRows: dockConfig.dockRows });
+        if (manager) updateGridSample(manager, layout);
         const x = view.left + layout.hub.x;
         const y = view.top + layout.hub.y;
-        const listX = x + (HUB_SIZE - SLOT_SIZE) / 2;
+        const listX = view.left + layout.listLeft;
+        const wide = open && layout.columns > 1;
         Object.assign(hub.style, { left: `${x}px`, top: `${y}px` });
         hub.dataset.edge = position.edge;
         rail.dataset.edge = position.edge;
         hub.setAttribute('aria-expanded', String(open));
-        Object.assign(rail.style, { left: `${Math.max(view.left, x - RAIL_PADDING)}px`, top: `${view.top + layout.columnTop - RAIL_PADDING}px`, width: `${HUB_SIZE + RAIL_PADDING * 2}px`, height: `${layout.columnHeight + RAIL_PADDING * 2}px` });
+        Object.assign(rail.style, {
+            left: `${Math.max(view.left, (open ? listX : x) - RAIL_PADDING)}px`,
+            top: `${view.top + (wide ? layout.listTop : layout.columnTop) - RAIL_PADDING}px`,
+            width: `${(open ? layout.listWidth : HUB_SIZE) + RAIL_PADDING * 2}px`,
+            height: `${(wide ? layout.listHeight : layout.columnHeight) + RAIL_PADDING * 2}px`,
+        });
         rail.classList.toggle('closed', !open);
         list.hidden = !open;
-        Object.assign(list.style, { left: `${listX}px`, top: `${view.top + layout.listTop}px`, height: `${layout.listHeight}px` });
+        Object.assign(list.style, {
+            left: `${listX}px`, top: `${view.top + layout.listTop}px`, width: `${layout.listWidth}px`, height: `${layout.listHeight}px`,
+            gridTemplateColumns: `repeat(${layout.columns}, ${SLOT_SIZE}px)`,
+        });
         floors.setOpen(open);
         floorLabel.hidden = !open || !floors.size;
         floorLabel.style.top = `${y + 5}px`;
-        const leftHalf = layout.hub.x < view.width / 2;
-        floorLabel.style.left = `${leftHalf ? x + HUB_SIZE + 8 : x - 8}px`;
+        const leftHalf = layout.hub.x + HUB_SIZE / 2 < view.width / 2;
+        const labelGap = 5;
+        const labelSpace = leftHalf ? view.width - layout.hub.x - HUB_SIZE : layout.hub.x;
+        floorLabel.style.maxWidth = `${Math.max(0, labelSpace - labelGap)}px`;
+        floorLabel.style.left = `${leftHalf ? x + HUB_SIZE + labelGap : x - labelGap}px`;
         floorLabel.style.transform = leftHalf ? '' : 'translateX(-100%)';
         scheduleAlign();
+    }
+    function setGridSize(patch) {
+        dockConfig = writeConfig(patch);
+        paint();
     }
     function release(key, point, pointer) {
         const binding = bindings.get(key);
@@ -339,16 +357,27 @@ export function installDock({ onDrop } = {}) {
         if (!manager) return;
         const rows = manager.querySelector('[data-rows]');
         rows.replaceChildren();
-        if (!items.length) rows.textContent = '还没有收纳悬浮球。';
+        if (!items.length) {
+            const empty = document.createElement('p'); empty.className = 'manager-empty';
+            empty.textContent = '还没有收纳悬浮球。点「添加悬浮球」后，选择聊天界面上的原球。';
+            rows.append(empty);
+        }
         for (const item of items) {
             const row = document.createElement('div'); row.className = 'manager-row';
             const name = itemName(item);
             const { elementId, scriptId, classSelector } = item.fingerprint || {};
             const source = [scriptId, elementId ? '#' + elementId : classSelector].filter(Boolean).join(' · ');
             const label = document.createElement('span'); label.textContent = name;
-            const detail = document.createElement('small');
-            detail.textContent = [source, bindings.has(item.key) ? '' : '来源未显示'].filter(Boolean).join(' · ');
-            if (detail.textContent) label.append(detail);
+            if (source && source !== name) {
+                const detail = document.createElement('small');
+                detail.textContent = source;
+                label.append(detail);
+            }
+            if (!bindings.has(item.key)) {
+                const status = document.createElement('small'); status.className = 'source-state';
+                status.textContent = '来源未显示';
+                label.append(status);
+            }
             const button = document.createElement('button'); button.type = 'button'; button.textContent = '移出';
             button.setAttribute('aria-label', `移出${name}`);
             button.addEventListener('click', () => remove(item.key));
@@ -368,36 +397,42 @@ export function installDock({ onDrop } = {}) {
         choiceSignature = signature;
         const focused = root.activeElement?.dataset.floorChoice;
         area.replaceChildren();
-        const title = document.createElement('strong');
-        title.textContent = id == null ? '楼层操作' : `第 ${id} 楼的操作`;
-        area.append(title);
+        const heading = document.createElement('div'); heading.className = 'panel-heading';
+        const title = document.createElement('strong'); title.textContent = '选择收纳的按钮';
+        const floor = document.createElement('span'); floor.className = 'floor-context';
+        floor.textContent = id == null ? '无目标楼层' : `第 ${id} 楼`;
+        heading.append(title, floor); area.append(heading);
         if (!choices.size) {
-            const hint = document.createElement('p'); hint.className = 'hint';
-            hint.textContent = '把要操作的消息滚到阅读区中间，即可选择这楼的按钮。';
+            const hint = document.createElement('p'); hint.className = 'manager-empty';
+            hint.textContent = id == null ? '把消息滚到阅读区中间，再来选择这楼的按钮。' : '这一楼没有可收纳的按钮。';
             area.append(hint);
+            return;
         }
+        const list = document.createElement('div'); list.className = 'choice-list'; area.append(list);
         for (const [key, name] of choices) {
             const row = document.createElement('label');
-            row.textContent = name + (available.has(key) ? '' : '（本楼不可用）');
+            const text = document.createElement('span'); text.textContent = name;
+            if (!available.has(key)) {
+                const state = document.createElement('small'); state.textContent = '本楼不可用'; text.append(state);
+            }
             const box = document.createElement('input');
             box.type = 'checkbox'; box.checked = floors.choices.has(key); box.dataset.floorChoice = key;
             box.addEventListener('change', () => floors.select(key, name, box.checked));
-            row.append(box); area.append(row);
+            row.append(text, box); list.append(row);
             if (focused === key) box.focus({ preventScroll: true });
         }
     }
     function showManager() {
         if (manager) { manager.focus(); return; }
-        manager = document.createElement('dialog');
-        manager.innerHTML = '<h3>管理收纳</h3><div class="floor-choices"></div><div data-rows></div><p class="hint">勾选要收纳的楼层按钮。原悬浮球也可拖入收纳，横向拖出可移回原处。</p><div class="actions"><button type="button" data-pick>点选添加悬浮球</button><button type="button" data-close>完成</button></div>';
+        manager = createDockManager(dockConfig, setGridSize, pick);
         root.append(manager);
         renderManager();
-        manager.querySelector('[data-pick]').addEventListener('click', () => { manager.close(); pick(); });
-        manager.querySelector('[data-close]').addEventListener('click', () => manager.close());
-        disposeManagerViewport = bindDialogViewport(manager);
+        // Keep the header at the same height when changing to a shorter tab.
+        disposeManagerViewport = bindDialogViewport(manager, 720);
         manager.addEventListener('close', () => { disposeManagerViewport?.(); disposeManagerViewport = null; manager.remove(); manager = null; choiceSignature = ''; floors.setManaging(false); }, { once: true });
         manager.showModal();
         floors.setManaging(true);
+        paint();
     }
 
     const toggleHub = () => {

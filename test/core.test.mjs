@@ -429,6 +429,53 @@ test('位置靠近左右边缘才吸附，中间保留自由位置', async () =>
     assert.equal(settleDock({ x: 170, y: 90 }, 390, 720).edge, '');
 });
 
+test('多列收纳按行排列，贴边或自由放置时均在视口内，限制行数后其余项可滚动', async () => {
+    const { layoutDock, RAIL_PADDING, SLOT_STEP } = await import(`${path}dock-geometry.js`);
+    const base = { width: 390, height: 720, open: true, count: 14, dockColumns: 4, dockRows: 2 };
+    for (const [edge, x] of [['left', 0], ['right', 368], ['', 110], ['', 230]]) {
+        for (const [y, direction] of [[100, 'down'], [650, 'up']]) {
+            const grid = layoutDock({ ...base, x, y, edge });
+            assert.equal(grid.columns, 4);
+            assert.equal(grid.direction, direction);
+            assert.equal(grid.visibleCount, 8);
+            assert.equal(grid.listHeight, 76);
+            assert.equal(grid.listWidth, 156);
+            assert(grid.listLeft >= RAIL_PADDING && grid.listLeft + grid.listWidth <= base.width - RAIL_PADDING);
+            const slots = grid.slots;
+            assert.equal(slots[3].y, slots[0].y);
+            assert.equal(slots[3].x - slots[0].x, 3 * SLOT_STEP);
+            assert.equal(slots[4].x, slots[0].x);
+            assert.equal(slots[4].y - slots[0].y, SLOT_STEP);
+            assert(slots[8].y >= grid.listTop + grid.listHeight);
+        }
+    }
+    const narrow = layoutDock({ ...base, width: 90, x: 45, y: 40 });
+    assert.equal(narrow.columns, 2);
+    assert.equal(narrow.visibleCount, 4);
+    const single = layoutDock({ ...base, x: 0, y: 100, count: 1 });
+    assert.equal(single.columns, 1);
+    assert.equal(single.listHeight, 36);
+});
+
+test('旧收纳设置沿用单列自动行数，并校验已保存的网格设置', async () => {
+    const { readConfig, writeConfig, KEY } = await import(`${path}config.js`);
+    const previous = globalThis.SillyTavern;
+    const context = { extensionSettings: {}, saveSettingsDebounced() {} };
+    globalThis.SillyTavern = { getContext: () => context };
+    try {
+        const grid = () => [readConfig().dockColumns, readConfig().dockRows];
+        assert.deepEqual(grid(), [1, 0]);
+        writeConfig({ dockColumns: 3, dockRows: 2 });
+        assert.deepEqual(grid(), [3, 2]);
+        Object.assign(context.extensionSettings[KEY], { dockColumns: 99, dockRows: 100 });
+        assert.deepEqual(grid(), [6, 8]);
+        Object.assign(context.extensionSettings[KEY], { dockColumns: null, dockRows: -4 });
+        assert.deepEqual(grid(), [1, 0]);
+    } finally {
+        globalThis.SillyTavern = previous;
+    }
+});
+
 test('局部修改保留 Markdown 原文和其他段落', async () => {
     const { locateText, replaceSpan } = await import(`${path}text-locate.js`);
     const raw = '第一段。\n\n风吹过**红色**的树叶。\n\n最后一段。';

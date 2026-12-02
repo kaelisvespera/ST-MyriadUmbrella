@@ -23,14 +23,16 @@ export function shadowHost(id, css = '') {
 }
 
 // 原生模态窗保持顶层与焦点行为，几何随键盘和缩放后的可视区域更新。
-export function bindDialogViewport(dialog) {
+export function bindDialogViewport(dialog, topAnchoredHeight = 0) {
     const win = dialog.ownerDocument.defaultView, visual = win.visualViewport;
     const sync = () => {
         const width = visual?.width || win.innerWidth, height = visual?.height || win.innerHeight;
+        const available = Math.max(0, height - 30);
+        const anchor = Math.min(topAnchoredHeight, available);
         Object.assign(dialog.style, {
-            left: `${(visual?.offsetLeft || 0) + width / 2}px`, top: `${(visual?.offsetTop || 0) + height / 2}px`,
-            right: 'auto', bottom: 'auto', margin: '0', transform: 'translate(-50%, -50%)',
-            width: `${Math.max(0, Math.min(540, width - 28))}px`, maxHeight: `${Math.max(0, height - 30)}px`,
+            left: `${(visual?.offsetLeft || 0) + width / 2}px`, top: `${(visual?.offsetTop || 0) + (height - anchor) / 2}px`,
+            right: 'auto', bottom: 'auto', margin: '0', transform: topAnchoredHeight ? 'translateX(-50%)' : 'translate(-50%, -50%)',
+            width: `${Math.max(0, Math.min(540, width - 28))}px`, maxHeight: `${topAnchoredHeight ? anchor : available}px`,
         });
     };
     const listeners = [[win, 'resize'], [win, 'scroll'], [win, 'orientationchange'], [visual, 'resize'], [visual, 'scroll']];
