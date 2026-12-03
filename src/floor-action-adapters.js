@@ -149,9 +149,9 @@ function collectSources(row, editor, trackImageMenu) {
     return { sources, firstExtra };
 }
 
-function selectImageAction(candidates, firstExtra, confirmedImageNode, available) {
+function selectImageAction(candidates, firstExtra, confirmedImageNode, resolve) {
+    if (candidates.length === 1) return resolve(candidates[0]);
     if (candidates.some(({ source }) => source.dataset.running === '1')) return null;
-    if (candidates.length === 1) return available(candidates[0].source) ? candidates[0] : null;
 
     let selected = candidates.find(({ source }) => source === confirmedImageNode);
     if (!selected) {
@@ -161,8 +161,8 @@ function selectImageAction(candidates, firstExtra, confirmedImageNode, available
             && source.title === '生成生图 tag（可选段落；不选则整楼由 AI 自选）');
         if (canonical.length === 1 && canonical[0].source.parentElement === firstExtra) selected = canonical[0];
     }
-    if (selected) return available(selected.source) ? selected : null;
-    if (candidates.filter(({ source }) => available(source)).length < 2) return null;
+    if (selected) return resolve(selected);
+    if (candidates.filter(entry => resolve(entry)?.source).length < 2) return null;
     return { key: 'image', label: '柏宝绘', source: null, sources: [],
         unavailableHint: '同楼有多个入口，请在楼层上点一次能打开选段的调色盘' };
 }
@@ -171,6 +171,7 @@ export function discoverFloorActions(row, keys = null, confirmedImageNode = null
     if (!row?.matches('.mes[mesid]') || !/^\d+$/.test(row.getAttribute('mesid'))) return [];
     const styles = new Map();
     const view = row.ownerDocument.defaultView;
+    const generating = row.classList.contains('last_mes') && row.ownerDocument.body.matches('[data-generating="true"],[data-swiping="true"]');
     function style(node) {
         if (!styles.has(node)) styles.set(node, view.getComputedStyle(node));
         return styles.get(node);
@@ -183,7 +184,6 @@ export function discoverFloorActions(row, keys = null, confirmedImageNode = null
             // actions stay available. Tool-call rows explicitly hide the whole group.
             const overflow = node.classList.contains('extraMesButtons');
             if (node.matches('.mes_buttons,.mes_reasoning_actions')) {
-                if (row.classList.contains('last_mes') && row.ownerDocument.body.matches('[data-generating="true"],[data-swiping="true"]')) return false;
                 if (row.matches('.smallSysMes[data-message-role="tool"]') && !source.classList.contains('mes_edit')) return false;
             }
             if (node.hidden || node.inert || style(node).visibility === 'hidden' || style(node).visibility === 'collapse'
@@ -191,6 +191,18 @@ export function discoverFloorActions(row, keys = null, confirmedImageNode = null
             if (node === row) return true;
         }
         return false;
+    }
+    function resolve(entry) {
+        // TT locks the last toolbar. Keep verified originals collected even if a theme still shows it.
+        // The dock hides "sources" but will only dispatch a click to "source".
+        const { key, source } = entry;
+        if (generating && source.closest('.mes_buttons,.mes_reasoning_actions')) {
+            return key === 'count' || key === 'image' ? { ...entry, source: null, unavailableHint: '本楼回复生成或切换中' } : null;
+        }
+        if (key === 'image' && source.dataset.running === '1') {
+            return { ...entry, source: null, unavailableHint: '本楼不可用' };
+        }
+        return available(source) ? entry : null;
     }
     const activeEditor = row.ownerDocument.getElementById('curEditTextarea');
     const editor = activeEditor?.matches('textarea.edit_textarea') && activeEditor.parentElement?.matches('.mes_block > .mes_text')
@@ -206,8 +218,9 @@ export function discoverFloorActions(row, keys = null, confirmedImageNode = null
             imageCandidates.push(entry);
             continue;
         }
-        if (!entry || !available(source)) continue;
-        if (!entries.has(entry.key)) entries.set(entry.key, entry);
+        const resolved = entry && resolve(entry);
+        if (!resolved) continue;
+        if (!entries.has(entry.key)) entries.set(entry.key, resolved);
         else {
             const existing = entries.get(entry.key);
             // Only merge explicitly supported pairs supplied by the same plugin.
@@ -221,7 +234,7 @@ export function discoverFloorActions(row, keys = null, confirmedImageNode = null
             } else entries.set(entry.key, null);
         }
     }
-    if (imageCandidates.length) entries.set('image', selectImageAction(imageCandidates, firstExtra, confirmedImageNode, available));
+    if (imageCandidates.length) entries.set('image', selectImageAction(imageCandidates, firstExtra, confirmedImageNode, resolve));
     return [...entries.values()].filter(Boolean);
 }
 

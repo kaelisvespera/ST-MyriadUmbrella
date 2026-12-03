@@ -207,6 +207,11 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
         if (chat) for (const row of chat.children) mark(row);
     }
     function recordsChanged(records) {
+        const inserted = new Set();
+        function markChange(row, added) {
+            mark(row);
+            if (row?.parentElement === chat && row.matches('.last_mes[mesid]') && added) inserted.add(row);
+        }
         const editor = document.getElementById('curEditTextarea');
         if (activeEditor !== editor) {
             if (selected.has('st:mes_edit')) markMounted();
@@ -217,7 +222,7 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
         for (const rec of records) {
             const el = rec.target;
             if (el === chat) {
-                for (const node of rec.addedNodes) if (node.nodeType === 1) mark(node);
+                for (const node of rec.addedNodes) if (node.nodeType === 1) markChange(node, true);
                 if (rec.removedNodes.length) {
                     for (const node of rec.removedNodes) {
                         if (projected.has(node) && node.parentElement !== chat) projectRow(node, []);
@@ -237,7 +242,14 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
                 if (el.closest('.mes_reasoning')) continue;
                 if (rec.type === 'attributes' && !el.matches('.mes_block,.ch_name,.mes_reasoning_details')) continue;
             }
-            mark(row);
+            markChange(row, rec.type === 'childList' && Array.from(rec.addedNodes).some(n => n.nodeType === 1));
+        }
+        // BaiBai can insert its action in rAF after our scheduled refresh. Collect late controls
+        // in the mutation microtask so a theme cannot paint them for one frame.
+        if (inserted.size && (selected.has('image') || selected.has('count'))
+            && document.body.matches('[data-generating="true"],[data-swiping="true"]')) {
+            const ctx = getHost();
+            for (const row of inserted) if (address(row, ctx)) projectRow(row, sources(row));
         }
         schedule();
     }
