@@ -1,4 +1,4 @@
-import { discoverFloorActions, findFloorAction, FLOOR_ACTION_REGION } from './floor-action-adapters.js';
+import { discoverFloorActions, findFloorAction, FLOOR_ACTION_REGION, STREAM_COLLECTED_KEYS } from './floor-action-adapters.js';
 import { readConfig, writeConfig } from './config.js';
 import { getHost, notify } from './host.js';
 
@@ -244,9 +244,9 @@ export function installFloorActions({ list, label, renderManager, onChange }) {
             }
             markChange(row, rec.type === 'childList' && Array.from(rec.addedNodes).some(n => n.nodeType === 1));
         }
-        // BaiBai can insert its action in rAF after our scheduled refresh. Collect late controls
+        // Plugins can insert actions after our scheduled refresh. Collect late controls
         // in the mutation microtask so a theme cannot paint them for one frame.
-        if (inserted.size && (selected.has('image') || selected.has('count'))
+        if (inserted.size && STREAM_COLLECTED_KEYS.some(key => selected.has(key))
             && document.body.matches('[data-generating="true"],[data-swiping="true"]')) {
             const ctx = getHost();
             for (const row of inserted) if (address(row, ctx)) projectRow(row, sources(row));

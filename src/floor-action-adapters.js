@@ -7,6 +7,9 @@ export const FLOOR_ACTION_REGION = [
     '.bai-bai-toolkit-message-edit-bottom-actions',
 ].join(',');
 
+// Keep these recognized sources collected while TT locks the streaming toolbar.
+export const STREAM_COLLECTED_KEYS = ['favorite', 'image', 'count'];
+
 const toolbar = '.mes_buttons,.mes-buttons,.extraMesButtons,.mes_footer,.mes_reasoning_actions';
 const controls = 'button,a[href],input[type="button"],[role="button"],[role="menuitem"],.mes_button,.menu_button,.interactable,.custom_interactable';
 const excluded = '.extraMesButtonsHint,.edit_button:not(.mes_reasoning_delete),.mes_edit_done,.mes_edit_cancel,.tt-control-shell,[contenteditable="true"],'
@@ -197,7 +200,7 @@ export function discoverFloorActions(row, keys = null, confirmedImageNode = null
         // The dock hides "sources" but will only dispatch a click to "source".
         const { key, source } = entry;
         if (generating && source.closest('.mes_buttons,.mes_reasoning_actions')) {
-            return key === 'count' || key === 'image' ? { ...entry, source: null, unavailableHint: '本楼回复生成或切换中' } : null;
+            return STREAM_COLLECTED_KEYS.includes(key) ? { ...entry, source: null, unavailableHint: '本楼回复生成或切换中' } : null;
         }
         if (key === 'image' && source.dataset.running === '1') {
             return { ...entry, source: null, unavailableHint: '本楼不可用' };
