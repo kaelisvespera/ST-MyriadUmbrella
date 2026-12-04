@@ -6,7 +6,7 @@ export const KEY = 'st_tavern_tools';
 const defaults = { dock: false, floatingPositions: false, sendReroll: false, locateReply: false, editor: false, floorEditor: false, dropdownBeautify: false, recentChatGroups: false, wordCount: false, timeFormat: false, lorebookEmbed: false, detailsCollapse: false, toast: 'off', dockItems: [], presetToggles: false, presetGrouping: false, presetGroupingEditButtonInMenu: false, presetMobileWholeRowDrag: true, presetVueDragLocked: false, foldersEnabled: false, charLayout: 'grid' };
 
 export function readConfig() {
-    const config = { ...defaults, floorActions: [], ...getHost().extensionSettings[KEY] };
+    const config = { ...defaults, floorActions: [], selectionHelper: false, ...getHost().extensionSettings[KEY] };
     config.toast = config.toast === 'off' ? 'off' : 'bar';
     config.charLayout = ['grid', 'stack', 'columns'].includes(config.charLayout) ? config.charLayout : 'grid';
     config.dockColumns = Number.isInteger(config.dockColumns) ? Math.max(1, Math.min(MAX_DOCK_COLUMNS, config.dockColumns)) : 1;

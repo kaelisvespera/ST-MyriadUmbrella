@@ -4,7 +4,7 @@ import { getDropdownTheme } from './dropdown-beautify.js';
 import { notify } from './host.js';
 import { quickRepliesEnabled, setQuickRepliesEnabled } from './reroll.js';
 
-export function mountToolbox(root, { apply, manageDock, addDock, revealDock, mountWordCount }) {
+export function mountToolbox(root, { apply, manageDock, addDock, revealDock, mountWordCount, openSelectionSettings }) {
     root.classList.add('toolbox');
     root.innerHTML = `
       <section class="tool-group" aria-labelledby="tools-chat-title">
@@ -19,6 +19,12 @@ export function mountToolbox(root, { apply, manageDock, addDock, revealDock, mou
         <div class="tool-sheet">
           <label class="tool-control"><span>正文局部编辑<small>连点正文三下，编辑段落或选区</small></span><input type="checkbox" data-setting="editor"></label>
           <label class="tool-control"><span>整楼编辑<small>连点正文四下，打开原生编辑器</small></span><input type="checkbox" data-setting="floorEditor"></label>
+          <div class="tool-parent">
+            <label class="tool-control"><span>选中文字助手<small>选中同一楼的正文，可编辑、删除、替换或查看原文</small></span><input type="checkbox" data-setting="selectionHelper"></label>
+            <div class="tool-children tool-actions" data-selection-actions hidden>
+              <button type="button">选中文字助手设置</button>
+            </div>
+          </div>
         </div>
       </section>
       <section class="tool-group" aria-labelledby="tools-reading-title">
@@ -122,6 +128,9 @@ export function mountToolbox(root, { apply, manageDock, addDock, revealDock, mou
     const wordCount = root.querySelector('[data-setting="wordCount"]');
     const wordActions = root.querySelector('[data-word-count-actions]');
     const wordPanel = root.querySelector('[data-word-count-panel]');
+    const selectionHelper = root.querySelector('[data-setting="selectionHelper"]');
+    const selectionActions = root.querySelector('[data-selection-actions]');
+    selectionActions.querySelector('button').addEventListener('click', openSelectionSettings);
     wordActions.addEventListener('toggle', () => {
         if (wordActions.open && wordCount.checked) void mountWordCount(wordPanel);
     });
@@ -138,6 +147,7 @@ export function mountToolbox(root, { apply, manageDock, addDock, revealDock, mou
         groupActions.hidden = !grouping.checked;
         dropdownActions.hidden = !dropdown.checked;
         wordActions.hidden = !wordCount.checked;
+        selectionActions.hidden = !selectionHelper.checked;
         timeActions.hidden = !timeFormat.checked;
         if (!timeFormat.checked) timeActions.open = false;
         if (!wordCount.checked) wordActions.open = false;

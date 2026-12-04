@@ -19,6 +19,7 @@ import { installRecentChatGroups } from './src/recent-chat-groups.js';
 import { installWordCount } from './src/word-count.js';
 import { installTimeFormat } from './src/time-format.js';
 import { installLorebookEmbed } from './src/lorebook-embed.js';
+import { installSelectionHelper } from './src/selection-helper.js';
 
 export { registerDetailsCollapse } from './src/details-collapse.js';
 
@@ -42,6 +43,7 @@ const optionalTools = {
     wordCount: installWordCount,
     timeFormat: config => installTimeFormat(config, document.getElementById('chat'), getHost),
     lorebookEmbed: installLorebookEmbed,
+    selectionHelper: installSelectionHelper,
 };
 const activeTools = new Map();
 
@@ -85,11 +87,13 @@ function init() {
     home = installHome({
         apply,
         mountWordCount: target => activeTools.get('wordCount')?.mountSettings?.(target),
+        openSelectionSettings: () => activeTools.get('selectionHelper')?.openSettings(),
         manageDock: () => dock ? dock.manage() : notify('先勾选“悬浮球收纳”，再管理收纳。'),
         addDock: () => dock ? dock.pick() : notify('先勾选“悬浮球收纳”，再点选添加。'),
         revealDock: () => dock ? dock.reveal() : notify('先勾选“悬浮球收纳”，再显示收纳球。'),
     });
-    cleanupTauriBack = installTauriBack(() => home?.handleBack() || dock?.handleBack?.());
+    cleanupTauriBack = installTauriBack(() => activeTools.get('selectionHelper')?.handleBack()
+        || home?.handleBack() || dock?.handleBack?.());
     registerCommands();
     registerChatNavigationCommands();
     const { SlashCommandParser, SlashCommand } = getHost();
