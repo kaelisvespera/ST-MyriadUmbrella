@@ -3,10 +3,19 @@ import { dockCompatibility } from './dock-compat.js';
 
 // The old zmer dock's stable ID/script/class fingerprint is retained; controls
 // remain in their original document so document-level plugin handlers still work.
-const redBirdPanels = '#rbt-root,#rbt-shell-root,.rbt-float-menu,.rbt-float-asheet';
-const excluded = '#top-bar,#top-settings-holder,#send_form,#form_sheld,#rightNavHolder,#leftNavHolder,#st-tools-dock,.popup,dialog,' + redBirdPanels;
+// Selection actions follow the text. Ignore the retired built-in floating eye in old preferences.
+const selectionActions = ['toolbar', 'inline-actions', 'panel', 'confirm', 'notice', 'eye', 'delete',
+    'replace', 'inline-edit', 'inline-save', 'inline-cancel'].flatMap(name => [`qjs-selection-${name}`, `tsd-${name}`])
+    .concat('qjs-selection-float');
+const panels = '#rbt-root,#rbt-shell-root,.rbt-float-menu,.rbt-float-asheet,' + selectionActions.map(id => '#' + id).join(',');
+const excluded = '#top-bar,#top-settings-holder,#send_form,#form_sheld,#rightNavHolder,#leftNavHolder,#st-tools-dock,.popup,dialog,' + panels;
 const actions = 'button,[role="button"],.menu_button,.interactable';
 const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
+
+// Old preferences can be loaded before either helper mounts its toolbar.
+export function isSelectionActionFingerprint(value) {
+    return selectionActions.includes(value?.elementId);
+}
 
 export function fingerprint(element) {
     const compatibility = dockCompatibility(element);
@@ -62,11 +71,11 @@ export function findTarget(value, documentRef = document) {
     if (value.elementId === 'bbi-app-host') return documentRef.getElementById(value.elementId)?.shadowRoot?.querySelector('.bbi-root[data-theme] > .bbi-orb[role="button"][aria-label="打开柏宝绘"]') || null;
     if (value.elementId) {
         const element = documentRef.getElementById(value.elementId);
-        return element?.closest?.(redBirdPanels) ? null : element;
+        return element?.closest?.(panels) ? null : element;
     }
     const selector = targetSelector(value);
     if (!selector) return null;
-    const matches = Array.from(documentRef.querySelectorAll(selector)).filter(element => !element.closest(redBirdPanels)
+    const matches = Array.from(documentRef.querySelectorAll(selector)).filter(element => !element.closest(panels)
         && (!value.scriptId || element.closest('[script_id]')?.getAttribute('script_id') === value.scriptId)
         && (!value.title || clean(element.getAttribute('title') || element.getAttribute('aria-label')) === value.title));
     return matches.length === 1 ? matches[0] : null;

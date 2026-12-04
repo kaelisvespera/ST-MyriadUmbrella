@@ -3,10 +3,9 @@
  */
 import { readConfig, writeConfig } from './config.js';
 import { getHost, saveEditedMessage as saveHostMessage } from './host.js';
-import { isDockedTarget } from './dock-targets.js';
 import { readChatViewport, readPanelViewport as viewport } from './viewport.js';
 
-  function locateLocal(source, shown, from, to, previewOnly = false) {
+  function locateLocal(source, shown, from, to) {
     function unique(text, part) {
       const at = text.indexOf(part);
       return at >= 0 && text.indexOf(part, at + 1) < 0 ? at : -1;
@@ -40,10 +39,10 @@ import { readChatViewport, readPanelViewport as viewport } from './viewport.js';
     if (!left || !right || left.end > right.at) return null;
     const raw = source.slice(left.at, right.end), display = shown.slice(left.a, right.b);
     if ((raw.length + 1) * (display.length + 1) > 2000000) return null;
-    const result = locateContext(raw, display, from - left.a, to - left.a, previewOnly);
+    const result = locateContext(raw, display, from - left.a, to - left.a);
     return result ? { start: left.at + result.start, end: left.at + result.end } : null;
   }
-  function locateContext(source, shown, from, to, previewOnly = false) {
+  function locateContext(source, shown, from, to) {
     if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to > shown.length || from >= to) return null;
     if (source === shown) return { start: from, end: to };
     // Whole-body equality after simple outer tags avoids quadratic alignment
@@ -59,8 +58,7 @@ import { readChatViewport, readPanelViewport as viewport } from './viewport.js';
     }
     const n = source.length, m = shown.length, width = m + 1;
     // Bound the matrix, not the message: long messages use local context.
-    if ((n + 1) * width > 2000000) return locateLocal(source, shown, from, to, previewOnly);
-    const replacementCost = previewOnly ? 1 : 2;
+    if ((n + 1) * width > 2000000) return locateLocal(source, shown, from, to);
     const costs = new Uint32Array((n + 1) * width);
     for (let j = 0; j <= m; j++) costs[j] = j;
     for (let i = 1; i <= n; i++) {
@@ -68,7 +66,7 @@ import { readChatViewport, readPanelViewport as viewport } from './viewport.js';
       for (let j = 1; j <= m; j++) {
         const k = i * width + j;
         costs[k] = Math.min(costs[k - width] + 1, costs[k - 1] + 1,
-          costs[k - width - 1] + (source[i - 1] === shown[j - 1] ? 0 : replacementCost));
+          costs[k - width - 1] + (source[i - 1] === shown[j - 1] ? 0 : 2));
       }
     }
     // Inspect every equally optimal alignment, rather than choosing one diff.
@@ -87,9 +85,9 @@ import { readChatViewport, readPanelViewport as viewport } from './viewport.js';
       }
       if (i && j) {
         const equal = source[i - 1] === shown[j - 1];
-        if (costs[k] === costs[k - width - 1] + (equal ? 0 : replacementCost)) {
+        if (costs[k] === costs[k - width - 1] + (equal ? 0 : 2)) {
           if (selected) {
-            if (!equal && !previewOnly) return null;
+            if (!equal) return null;
             const p = j - 1 - from;
             if (positions[p] !== -1 && positions[p] !== i - 1) return null;
             positions[p] = i - 1;
@@ -99,9 +97,9 @@ import { readChatViewport, readPanelViewport as viewport } from './viewport.js';
       }
     }
     const start = positions[0];
-    if (start < 0 || positions.some((p, j) => previewOnly ? p < 0 || (j > 0 && p <= positions[j - 1]) : p !== start + j)) return null;
+    if (start < 0 || positions.some((p, j) => p !== start + j)) return null;
     const end = positions[positions.length - 1] + 1;
-    if (!previewOnly && source.slice(start, end) !== shown.slice(from, to)) return null;
+    if (source.slice(start, end) !== shown.slice(from, to)) return null;
     try { deleteSlice(source, start, end); } catch { return null; }
     return { start, end };
   }
@@ -125,17 +123,16 @@ import { readChatViewport, readPanelViewport as viewport } from './viewport.js';
 export function installSelectionHelper() {
   const host = window, doc = document;
   const context = getHost;
-  let raw = null, picked = null, pending = null, busy = false, generating = false, frame = 0, disposed = false;
-  const rawViews = new Map();
+  let picked = null, pending = null, busy = false, generating = false, frame = 0, disposed = false;
   let inlineEdit = null;
-  let floatPosition = null, drag = null, suppressClick = false;
   let endpointMemory = null;
   let config = readConfig().selectionHelperOptions;
   config = config && typeof config === 'object' ? config : {};
-  config = { deleteEnabled: config.deleteEnabled !== false, replaceEnabled: config.replaceEnabled !== false, editEnabled: config.editEnabled !== false, persistentEye: config.persistentEye === true,
+  config = { deleteEnabled: config.deleteEnabled !== false, replaceEnabled: config.replaceEnabled !== false, editEnabled: config.editEnabled !== false,
     groups: Array.isArray(config.groups) ? config.groups.filter(g => g && typeof g.name === 'string').map(g => ({
       id: String(g.id), name: g.name, phrases: Array.isArray(g.phrases) ? g.phrases.filter(p => p && typeof p.text === 'string').map(p => ({ id: String(p.id), text: p.text })) : [],
     })) : [] };
+  const actionsEnabled = () => config.deleteEnabled || config.replaceEnabled || config.editEnabled;
   const defaultGroupId = 'm61-default';
   if (!config.groups.some(g => g.id === defaultGroupId)) config.groups.unshift({ id: defaultGroupId, name: '默认分组', phrases: [] });
   let activeGroup = config.groups[0]?.id, panelMode = null, editorState = null;
@@ -155,23 +152,22 @@ export function installSelectionHelper() {
     const area = areaOf(r.startContainer);
     const same = (node, offset, other, at) => node === other && offset === at;
     let moving = null;
-    if (previous && previous.area.isConnected && previous.startNode.isConnected && previous.endNode.isConnected) {
-      const startChanged = !same(r.startContainer, r.startOffset, previous.startNode, previous.start);
-      const endChanged = !same(r.endContainer, r.endOffset, previous.endNode, previous.end);
+    const old = previous?.range;
+    if (old && !old.collapsed && previous.area.isConnected && previous.area.contains(old.commonAncestorContainer)) {
+      const startChanged = r.compareBoundaryPoints(Range.START_TO_START, old) !== 0;
+      const endChanged = r.compareBoundaryPoints(Range.END_TO_END, old) !== 0;
       if (startChanged !== endChanged && area === previous.area && areaOf(r.endContainer) === area) {
         moving = startChanged ? 'start' : 'end';
       } else if (startChanged && endChanged && previous.moving &&
-          areaOf(previous.moving === 'start' ? r.startContainer : r.endContainer) === previous.area) {
-        const fixed = doc.createRange();
-        if (previous.moving === 'start') {
-          fixed.setStart(r.startContainer, r.startOffset);
-          fixed.setEnd(previous.endNode, previous.end);
-        } else {
-          fixed.setStart(previous.startNode, previous.start);
-          fixed.setEnd(r.endContainer, r.endOffset);
-        }
+          areaOf(previous.moving === 'start' ? r.startContainer : r.endContainer) === previous.area &&
+          // Restore a drifting handle only while the ranges still share text.
+          // Touching endpoints can be two separate words selected in succession.
+          r.compareBoundaryPoints(Range.END_TO_START, old) < 0 &&
+          r.compareBoundaryPoints(Range.START_TO_END, old) > 0) {
+        const fixed = r.cloneRange();
+        if (previous.moving === 'start') fixed.setEnd(old.endContainer, old.endOffset);
+        else fixed.setStart(old.startContainer, old.startOffset);
         if (!fixed.collapsed) {
-          // Keep the active end and selection direction when restoring the other end.
           const backwards = same(s.focusNode, s.focusOffset, r.startContainer, r.startOffset);
           s.setBaseAndExtent(backwards ? fixed.endContainer : fixed.startContainer,
             backwards ? fixed.endOffset : fixed.startOffset,
@@ -183,8 +179,7 @@ export function installSelectionHelper() {
     }
     const currentArea = areaOf(r.startContainer);
     endpointMemory = currentArea && currentArea === areaOf(r.endContainer) ? {
-      area: currentArea, startNode: r.startContainer, start: r.startOffset,
-      endNode: r.endContainer, end: r.endOffset, moving,
+      area: currentArea, range: r.cloneRange(), moving,
     } : null;
   }
   const off = [], nodes = [];
@@ -200,20 +195,17 @@ export function installSelectionHelper() {
   }
   const style = make('style', 'qjs-selection-style');
   style.textContent = `
-    #qjs-selection-toolbar,#qjs-selection-float,#qjs-selection-confirm,#qjs-selection-notice{box-sizing:border-box;letter-spacing:0;font-family:system-ui,sans-serif;color:var(--SmartThemeBodyColor,#eee)}
-    #qjs-selection-toolbar[hidden],#qjs-selection-toolbar button[hidden],#qjs-selection-float[hidden],#qjs-selection-confirm[hidden],#qjs-selection-notice[hidden],#qjs-selection-panel[hidden],#qjs-selection-panel [hidden]{display:none!important}
-    #qjs-selection-toolbar,#qjs-selection-float{position:fixed;z-index:2147483000;background:#252525e0;background:rgb(from var(--SmartThemeBlurTintColor,#252525) r g b / .88);border:1px solid var(--SmartThemeBorderColor,#777);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);box-shadow:none;user-select:none;-webkit-user-select:none}
-    #qjs-selection-toolbar{display:flex;width:max-content;max-width:calc(100% - 16px);border-radius:6px;padding:0;gap:4px}
-    #qjs-selection-toolbar button,#qjs-selection-float{box-sizing:border-box;min-width:0;min-height:0;margin:0;width:30px;height:30px;padding:0;display:grid;place-items:center;cursor:pointer;color:inherit;font-size:15px;line-height:1;box-shadow:none;text-shadow:none}
+    #qjs-selection-toolbar,#qjs-selection-confirm,#qjs-selection-notice{box-sizing:border-box;letter-spacing:0;font-family:system-ui,sans-serif;color:var(--SmartThemeBodyColor,#eee)}
+    #qjs-selection-toolbar[hidden],#qjs-selection-toolbar button[hidden],#qjs-selection-confirm[hidden],#qjs-selection-notice[hidden],#qjs-selection-panel[hidden],#qjs-selection-panel [hidden]{display:none!important}
+    #qjs-selection-toolbar{position:fixed;z-index:2147483000;background:#252525e0;background:rgb(from var(--SmartThemeBlurTintColor,#252525) r g b / .88);border:1px solid var(--SmartThemeBorderColor,#777);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);box-shadow:none;user-select:none;-webkit-user-select:none}
+    #qjs-selection-toolbar{display:flex;width:max-content;max-width:calc(100% - 16px);border-radius:6px;padding:0;gap:4px;
+      position:fixed!important;inset:auto!important;left:var(--qjs-selection-left,0px)!important;top:var(--qjs-selection-top,0px)!important;
+      margin:0!important;transition:none!important;animation:none!important;transform:none!important;translate:none!important;rotate:none!important}
+    #qjs-selection-toolbar button{box-sizing:border-box;min-width:0;min-height:0;margin:0;width:30px;height:30px;padding:0;display:grid;place-items:center;cursor:pointer;color:inherit;font-size:15px;line-height:1;box-shadow:none;text-shadow:none}
     #qjs-selection-toolbar button{border:0;border-radius:4px;background:transparent;touch-action:manipulation}
-    #qjs-selection-toolbar button:hover,#qjs-selection-float:hover{background:color-mix(in srgb,currentColor 10%,transparent)}
-    #qjs-selection-toolbar button:focus-visible,#qjs-selection-float:focus-visible,#qjs-selection-confirm button:focus-visible{outline:2px solid currentColor;outline-offset:2px}
-    #qjs-selection-float{width:28px;height:28px;font-size:14px;border-radius:50%;touch-action:none;z-index:40}
-    #qjs-selection-float{color:var(--SmartThemeBodyColor,#eee);background:transparent;border:1px solid currentColor;border-color:color-mix(in srgb,currentColor 45%,transparent);backdrop-filter:none;-webkit-backdrop-filter:none}
-    .captured-balls-container > #qjs-selection-float{width:var(--qjs-selection-captured-size,28px);height:var(--qjs-selection-captured-size,28px)}
+    #qjs-selection-toolbar button:hover{background:color-mix(in srgb,currentColor 10%,transparent)}
+    #qjs-selection-toolbar button:focus-visible,#qjs-selection-confirm button:focus-visible{outline:2px solid currentColor;outline-offset:2px}
     #qjs-selection-delete{color:inherit}
-    .qjs-selection-raw{white-space:pre-wrap!important;overflow-wrap:anywhere!important;word-break:normal;user-select:text!important;-webkit-user-select:text!important;font:inherit;line-height:inherit;min-height:1.5em}
-    .qjs-selection-source-hidden{display:none!important}
     #qjs-selection-confirm{position:fixed;z-index:2147483100;background:#0009;display:flex;align-items:center;justify-content:center;padding:12px;padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
     #qjs-selection-dialog{box-sizing:border-box;display:flex;flex-direction:column;width:420px;max-width:100%;min-width:0;max-height:100%;min-height:0;overflow:auto;background:var(--SmartThemeBlurTintColor,#252525);border:1px solid var(--SmartThemeBorderColor,#777);border-radius:8px;padding:16px;font-size:16px;line-height:1.5;overflow-wrap:anywhere}
     #qjs-selection-dialog h3{flex:none;font-size:18px;margin:0 0 12px;color:inherit;letter-spacing:0}
@@ -265,7 +257,7 @@ export function installSelectionHelper() {
     #qjs-selection-edit-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
     #qjs-selection-edit-actions button{padding:8px 16px;min-height:44px;background:transparent;border:1px solid var(--SmartThemeBorderColor,#777);border-radius:4px}
     #qjs-selection-edit-error{color:#ef9999;overflow-wrap:anywhere;margin-top:8px}
-    #qjs-selection-toolbar,#qjs-selection-float,#qjs-selection-confirm,#qjs-selection-notice,#qjs-selection-panel{
+    #qjs-selection-toolbar,#qjs-selection-confirm,#qjs-selection-notice,#qjs-selection-panel{
       --qjs-selection-text:var(--SmartThemeBodyColor,#eee);
       --qjs-selection-border:color-mix(in srgb,var(--qjs-selection-text) 12%,transparent);
       --qjs-selection-line:color-mix(in srgb,var(--qjs-selection-text) 8%,transparent);
@@ -334,7 +326,6 @@ export function installSelectionHelper() {
     #qjs-selection-inline-actions button:hover{background:color-mix(in srgb,currentColor 10%,transparent)}
     #qjs-selection-inline-actions button:focus-visible{outline:2px solid currentColor}
     @media(prefers-reduced-motion:reduce){#qjs-selection-toolbar button,#qjs-selection-panel button,#qjs-selection-actions button{transition:none}}
-    @media(hover:hover){#qjs-selection-float:hover{background:transparent}}
   `;
   const toolbar = make('div', 'qjs-selection-toolbar');
   toolbar.setAttribute('role', 'toolbar'); toolbar.setAttribute('aria-label', '选中文字操作'); toolbar.hidden = true;
@@ -343,16 +334,12 @@ export function installSelectionHelper() {
     const i = make('i', '', button); i.className = `fa-solid ${icon}`; i.setAttribute('aria-hidden', 'true');
     return button;
   }
-  const eye = iconButton('qjs-selection-eye', '查看原文', 'fa-eye', toolbar);
   const trash = iconButton('qjs-selection-delete', '删除选中文字', 'fa-trash-can', toolbar);
   const replace = iconButton('qjs-selection-replace', '替换选中文字', 'fa-right-left', toolbar);
   const pencil = iconButton('qjs-selection-inline-edit', '编辑选中文字', 'fa-pen', toolbar);
   const inlineActions = make('div', 'qjs-selection-inline-actions'); inlineActions.hidden = true;
   const inlineSave = iconButton('qjs-selection-inline-save', '保存修改', 'fa-check', inlineActions);
   const inlineCancel = iconButton('qjs-selection-inline-cancel', '取消修改', 'fa-xmark', inlineActions);
-  const floating = iconButton('qjs-selection-float', '当前为原文，恢复正常显示（可拖动）', 'fa-eye-slash', null); floating.hidden = true;
-  floating.classList.add('qjs-selection-floating-ball');
-  function floatingManagedExternally() { return floating.isConnected && (floating.parentNode !== doc.body || isDockedTarget(floating)); }
   const overlay = make('div', 'qjs-selection-confirm'); overlay.hidden = true;
   const dialog = make('div', 'qjs-selection-dialog', overlay); dialog.setAttribute('role', 'dialog'); dialog.setAttribute('aria-modal', 'true'); dialog.setAttribute('aria-labelledby', 'qjs-selection-heading');
   const heading = make('h3', 'qjs-selection-heading', dialog); heading.textContent = '删除这段文字？';
@@ -382,7 +369,6 @@ export function installSelectionHelper() {
   const deleteToggle = featureToggle('qjs-selection-enable-delete', '删除', config.deleteEnabled, 'fa-trash-can');
   const replaceToggle = featureToggle('qjs-selection-enable-replace', '替换', config.replaceEnabled, 'fa-right-left');
   const inlineEditToggle = featureToggle('qjs-selection-enable-edit', '编辑', config.editEnabled, 'fa-pen');
-  const persistentEyeToggle = featureToggle('qjs-selection-persistent-eye', '小眼睛悬浮球常驻', config.persistentEye, 'fa-eye');
   make('h4', 'qjs-selection-phrases-heading', panelScroll).textContent = '快捷语';
   const panelTools = make('div', 'qjs-selection-panel-tools', panelScroll);
   const tabs = make('div', 'qjs-selection-group-tabs', panelTools); tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', '快捷语分组');
@@ -437,11 +423,10 @@ export function installSelectionHelper() {
     empty.textContent = !config.groups.length ? '暂无分组' : '暂无快捷语';
     deleteToggle.checked = config.deleteEnabled; replaceToggle.checked = config.replaceEnabled;
     inlineEditToggle.checked = config.editEnabled;
-    persistentEyeToggle.checked = config.persistentEye;
     layoutOverlays();
   }
   function openPanel(mode) {
-    panelMode = mode; editorState = null; panel.hidden = false; toolbar.hidden = floating.hidden = true;
+    panelMode = mode; editorState = null; panel.hidden = false; toolbar.hidden = true;
     panel.classList.toggle('qjs-selection-picker', mode === 'replace');
     panelDialog.setAttribute('aria-modal', String(mode === 'settings'));
     renderPanel();
@@ -464,11 +449,6 @@ export function installSelectionHelper() {
   listen(deleteToggle, 'change', () => { config.deleteEnabled = deleteToggle.checked; saveConfig(); });
   listen(replaceToggle, 'change', () => { config.replaceEnabled = replaceToggle.checked; saveConfig(); });
   listen(inlineEditToggle, 'change', () => { config.editEnabled = inlineEditToggle.checked; saveConfig(); schedule(); });
-  listen(persistentEyeToggle, 'change', () => {
-    config.persistentEye = persistentEyeToggle.checked;
-    if (!config.persistentEye) restoreRaw(undefined, true);
-    saveConfig();
-  });
   listen(groupAdd, 'click', () => openEditor('group'));
   listen(groupEdit, 'click', () => openEditor('group', currentGroup()));
   listen(groupDelete, 'click', () => {
@@ -511,7 +491,7 @@ export function installSelectionHelper() {
     if (blocked() || !sameSnapshot(p, snapshot(p.id))) { closePanel(); notify('消息或聊天已变化，已取消替换，请重新选择。'); return; }
     const located = p.area.isConnected && locateSource(p.area, p.range, p.text);
     if (p.range.toString() !== p.selected || !located || located.start !== p.start || located.end !== p.end) {
-      closePanel(); notify('显示内容已变化，请重新选择，或点眼睛查看原文。'); return;
+      closePanel(); notify('显示内容已变化，请重新选择。'); return;
     }
     busy = true;
     panel.querySelectorAll('button').forEach(button => { button.disabled = true; });
@@ -614,15 +594,15 @@ export function installSelectionHelper() {
   }
   function areaOf(node) {
     const el = node?.nodeType === 1 ? node : node?.parentElement;
-    return el?.closest('.qjs-selection-raw, .mes_text');
+    return el?.closest('.mes_text');
   }
   let mappingReason = '';
   function locateSource(area, range, text) {
     mappingReason = '';
     return locateStructured(area, range, text) || locateRenderedContext(area, range, text);
   }
-  function locateRenderedContext(area, range, text, previewOnly = false) {
-    if (!area.contains(range.startContainer) || !area.contains(range.endContainer) || area.classList.contains('qjs-selection-raw')) return null;
+  function locateRenderedContext(area, range, text) {
+    if (!area.contains(range.startContainer) || !area.contains(range.endContainer)) return null;
     let shown = '';
     const boundaries = new WeakMap(), textPoints = new WeakMap();
     function walk(node) {
@@ -673,7 +653,7 @@ export function installSelectionHelper() {
     try {
       walk(area);
       const from = boundary(range.startContainer, range.startOffset), to = boundary(range.endContainer, range.endOffset);
-      const located = locateContext(text, shown, from, to, previewOnly);
+      const located = locateContext(text, shown, from, to);
       if (!located) mappingReason = '选区与原文不一致，或附近文字不足以确定唯一位置';
       return located;
     } catch (e) { mappingReason = e.message; return null; }
@@ -686,9 +666,6 @@ export function installSelectionHelper() {
     prefix.setEnd(range.endContainer, range.endOffset);
     const to = prefix.toString().length;
     if (from >= to) return null;
-    if (area.classList.contains('qjs-selection-raw')) {
-      return area.textContent === text ? { start: from, end: to } : null;
-    }
     if (text.length > 200000) return null;
     // Match the whole message in order. Only explicit DOM structures may consume
     // source newlines/format markers; never search ahead for a matching substring.
@@ -780,216 +757,86 @@ export function installSelectionHelper() {
     if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
     const range = selection.getRangeAt(0), area = areaOf(range.startContainer);
     if (!area || area !== areaOf(range.endContainer) || !area.isConnected || area.closest('#qjs-selection-confirm')) return null;
-    if (area.classList.contains('qjs-selection-source-hidden')) return null;
     const row = area.closest('.mes[mesid]');
     if (!row?.closest('#chat') || row.querySelector('.edit_textarea,#curEditTextarea,.reasoning_edit_textarea')) return null;
     const id = Number(row.getAttribute('mesid'));
     if (!Number.isInteger(id) || id < 0) return null;
     return { id, area, range: range.cloneRange() };
   }
+  function clearSelection() {
+    const selection = host.getSelection();
+    if (areaOf(selection?.anchorNode)?.closest('#chat')) selection.removeAllRanges();
+    endpointMemory = picked = null;
+  }
   // Message reads and text alignment belong only to explicit button actions.
-  function captureSelection() {
+  function captureEditableSelection() {
+    if (blocked()) return null;
     const current = readSelection();
     if (!current) return null;
     const { id, area, range } = current;
     const selected = range.toString();
     if (!selected.trim()) return null;
     const snap = snapshot(id); if (!snap) return null;
-    const view = rawViews.get(id);
-    if (view?.preview === area && !sameSnapshot(view.snap, snap)) {
-      restoreRaw(); notify('消息已变化，请重新选择。'); schedule(); return null;
-    }
     const located = locateSource(area, range, snap.text);
-    return { ...snap, ...located, area, selected, range };
-  }
-  function clearSelection() {
-    const selection = host.getSelection();
-    if (areaOf(selection?.anchorNode)?.closest('#chat')) selection.removeAllRanges();
-    endpointMemory = picked = null;
-  }
-  function captureEditableSelection() {
-    if (blocked()) return null;
-    const p = captureSelection();
-    if (!p) return null;
-    if (p.start === undefined) {
+    if (!located) {
       const reason = mappingReason || '选区定位失败';
-      notify(`无法准确定位原文（${reason}），请点眼睛查看原文后重新选择。`);
+      notify(`无法准确定位原文（${reason}），请重新选择，或使用楼层编辑。`);
       return null;
     }
-    try { deleteSlice(p.text, p.start, p.end); } catch { notify('无法安全定位选区，请重新选择。'); return null; }
-    return p;
+    try { deleteSlice(snap.text, located.start, located.end); } catch { notify('无法安全定位选区，请重新选择。'); return null; }
+    return { ...snap, ...located, area, selected, range };
   }
   async function saveEditedMessage(p, next) {
     if (next === p.text) return;
-    const keepRaw = rawViews.get(p.id)?.preview === p.area;
-    const readingPosition = keepRaw ? captureReadingPosition() : null;
-    restoreRaw(p.id); clearSelection();
-    try {
-      let writing = false;
-      const isCurrent = () => {
-        // The TT import may yield before the first write. Later checks run after our own edit events.
-        if (writing) return sameSnapshot({ ...p, text: next }, snapshot(p.id));
-        writing = !disposed && !generationLocked() && sameSnapshot(p, snapshot(p.id));
-        return writing;
-      };
-      if (!sameSnapshot(p, snapshot(p.id)) || !await saveHostMessage(context(), p.id, p.token, next, isCurrent)) {
-        notify('消息或聊天已变化，请重新选择。');
-      }
-    } finally {
-      const current = keepRaw && !disposed ? snapshot(p.id) : null;
-      const area = doc.querySelector(`.mes[mesid="${p.id}"] .mes_text`);
-      if (current && area && (current.text === next || current.text === p.text) && sameSnapshot({ ...p, text: current.text }, current)) {
-        showRaw({ ...current, area });
-        preserveReadingPosition(readingPosition);
-      }
-      schedule();
+    clearSelection();
+    let writing = false;
+    const isCurrent = () => {
+      // The TT import may yield before the first write. Later checks run after our own edit events.
+      if (writing) return sameSnapshot({ ...p, text: next }, snapshot(p.id));
+      writing = !disposed && !generationLocked() && sameSnapshot(p, snapshot(p.id));
+      return writing;
+    };
+    if (!sameSnapshot(p, snapshot(p.id)) || !await saveHostMessage(context(), p.id, p.token, next, isCurrent)) {
+      notify('消息或聊天已变化，请重新选择。');
     }
-  }
-  function restoreRaw(id, returnPosition = false) {
-    const views = id === undefined ? [...rawViews.values()] : [rawViews.get(id)].filter(Boolean);
-    if (!views.length) return;
-    const readingPosition = returnPosition ? captureReadingPosition() : null;
-    for (const view of views) {
-      view.source.classList.remove('qjs-selection-source-hidden'); view.preview.remove(); rawViews.delete(view.snap.id);
-    }
-    raw = [...rawViews.values()].at(-1) || null;
-    clearSelection(); floating.hidden = true;
-    preserveReadingPosition(readingPosition);
-  }
-  function showRaw(p) {
-    const source = p.area;
-    const text = doc.createElement('div'); text.className = 'qjs-selection-raw'; text.textContent = p.text;
-    const typography = host.getComputedStyle(source);
-    for (const property of ['font-family', 'font-size', 'font-weight', 'font-style', 'font-stretch', 'line-height', 'letter-spacing', 'word-spacing']) {
-      text.style.setProperty(property, typography.getPropertyValue(property));
-    }
-    source.after(text); source.classList.add('qjs-selection-source-hidden'); raw = { source, preview: text, snap: p };
-    rawViews.set(p.id, raw); clearSelection();
-    return text;
-  }
-  function visibleFloor() {
-    const chat = doc.querySelector('#chat');
-    if (!chat) return null;
-    const { left, top, width, height } = readChatViewport(chat);
-    if (!width || !height) return null;
-    const bottom = top + height, right = left + width;
-    const middle = (top + bottom) / 2;
-    function targetFor(row) {
-      if (!row || !chat.contains(row) || row.querySelector('.edit_textarea,#curEditTextarea,.reasoning_edit_textarea')) return null;
-      const id = Number(row.getAttribute('mesid'));
-      if (!Number.isInteger(id) || id < 0) return null;
-      const area = rawViews.get(id)?.preview || row.querySelector('.mes_text');
-      return area?.isConnected ? { id, area } : null;
-    }
-    // The reading line usually intersects a row. Only gaps need a geometry scan.
-    for (const hit of doc.elementsFromPoint((left + right) / 2, middle)) {
-      const target = targetFor(hit.closest('.mes[mesid]'));
-      if (target) return target;
-    }
-    let best = null, distance = Infinity;
-    for (const row of chat.querySelectorAll('.mes[mesid]')) {
-      const rect = row.getBoundingClientRect();
-      if (rect.bottom <= top || rect.top >= bottom || rect.right <= left || rect.left >= right) continue;
-      const d = Math.max(rect.top - middle, middle - rect.bottom, 0);
-      if (d >= distance) continue;
-      const target = targetFor(row);
-      if (target) { distance = d; best = target; }
-    }
-    return best;
-  }
-  function captureReadingPosition() {
-    const target = visibleFloor();
-    if (!target) return null;
-    const row = target.area.closest('.mes[mesid]'), rect = row.getBoundingClientRect();
-    const chat = readChatViewport(row.closest('#chat'));
-    const y = Math.max(rect.top, Math.min(rect.bottom, chat.top + chat.height / 2));
-    const containers = [];
-    for (let element = row.parentElement; element; element = element.parentElement) {
-      if (element === doc.scrollingElement || /(auto|scroll)/.test(host.getComputedStyle(element).overflowY)) {
-        const top = element === doc.scrollingElement ? 0 : element.getBoundingClientRect().top;
-        containers.push({ element, offset: y - top });
-      }
-    }
-    const area = target.area, candidates = [], walker = doc.createTreeWalker(area, 4);
-    let node;
-    while ((node = walker.nextNode())) {
-      if (!node.data.trim() || node.parentElement.closest('script,style,textarea,button')) continue;
-      const range = doc.createRange(); range.selectNodeContents(node);
-      if (!range.getClientRects().length) continue;
-      const bounds = range.getBoundingClientRect();
-      if (bounds.bottom < chat.top || bounds.top > chat.top + chat.height) continue;
-      // Find a character near the reading line even in a single long raw text node.
-      let low = 0, high = node.length - 1;
-      while (low < high) {
-        const middle = Math.floor((low + high) / 2);
-        range.setStart(node, middle); range.setEnd(node, middle + 1);
-        if (range.getBoundingClientRect().bottom < y) low = middle + 1; else high = middle;
-      }
-      range.setStart(node, low); range.setEnd(node, low + 1);
-      const point = range.getBoundingClientRect();
-      const lineStart = node.data.lastIndexOf('\n', low - 1) + 1;
-      const lineEnd = node.data.indexOf('\n', low);
-      const start = Math.max(lineStart, low - 32), end = Math.min(lineEnd < 0 ? node.length : lineEnd, low + 48);
-      const snippet = node.data.slice(start, end);
-      if (snippet.trim().length < 8) continue;
-      candidates.push({ snippet, offset: low - start, y: point.top, distance: Math.abs(point.top - y) });
-    }
-    candidates.sort((a, b) => a.distance - b.distance);
-    return { row, fraction: rect.height ? (y - rect.top) / rect.height : 0, containers, candidates };
-  }
-  function preserveReadingPosition(anchor) {
-    if (!anchor?.row.isConnected) return;
-    const id = Number(anchor.row.getAttribute('mesid'));
-    const area = rawViews.get(id)?.preview || anchor.row.querySelector('.mes_text');
-    const nodes = [], walker = doc.createTreeWalker(area, 4);
-    let node, text = '';
-    while ((node = walker.nextNode())) { nodes.push({ node, start: text.length }); text += node.data; }
-    let match = null;
-    for (const candidate of anchor.candidates) {
-      const at = text.indexOf(candidate.snippet);
-      if (at < 0 || text.indexOf(candidate.snippet, at + 1) >= 0) continue;
-      const offset = at + candidate.offset;
-      const entry = nodes.find(item => item.start <= offset && item.start + item.node.length > offset);
-      if (!entry) continue;
-      const range = doc.createRange();
-      range.setStart(entry.node, offset - entry.start); range.setEnd(entry.node, offset - entry.start + 1);
-      if (!range.getClientRects().length || !range.getBoundingClientRect().height) continue;
-      match = { range, y: candidate.y }; break;
-    }
-    // Recompute geometry from inner to outer scroll containers after reflow.
-    for (const { element, offset } of anchor.containers) {
-      if (!element.isConnected) continue;
-      const rect = anchor.row.getBoundingClientRect();
-      const top = element === doc.scrollingElement ? 0 : element.getBoundingClientRect().top;
-      const delta = match ? match.range.getBoundingClientRect().top - match.y
-        : rect.top + rect.height * anchor.fraction - top - offset;
-      element.scrollTo({ top: element.scrollTop + delta,
-        left: element.scrollLeft, behavior: 'instant' });
-    }
-  }
-  function setEyeState(button, isRaw, draggable = false) {
-    if (button.getAttribute('aria-pressed') === String(isRaw)) return;
-    button.title = (isRaw ? '当前为原文，恢复正常显示' : '当前为正常显示，查看原文') + (draggable ? '（可拖动）' : '');
-    button.setAttribute('aria-label', button.title); button.setAttribute('aria-pressed', String(isRaw));
-    button.firstElementChild.className = `fa-solid ${isRaw ? 'fa-eye-slash' : 'fa-eye'}`;
   }
   function closeConfirm() {
     if (busy) return;
     pending = null; overlay.hidden = true; accept.disabled = cancel.disabled = false; schedule();
   }
-  function reset() { cancelInlineEdit(); restoreRaw(); clearSelection(); pending = null; overlay.hidden = panel.hidden = true; panelMode = null; toolbar.hidden = floating.hidden = true; schedule(); }
+  function reset() { cancelInlineEdit(); clearSelection(); pending = null; overlay.hidden = panel.hidden = true; panelMode = null; toolbar.hidden = true; schedule(); }
   // Layout can change after selection, for example when an inline image loads.
   // Watch the active message and overlay only while they can affect placement.
   const selectionLayout = new ResizeObserver(schedule);
-  let watchedArea = null, watchedOverlay = null;
+  let watchedArea = null, watchedOverlay = null, watchedPrevious = null;
+  function canMoveSelection(node) {
+    return watchedArea && (watchedArea.contains(node) ||
+      (node.compareDocumentPosition(watchedArea) & Node.DOCUMENT_POSITION_FOLLOWING));
+  }
+  const selectionContent = new MutationObserver(records => {
+    if (!watchedArea?.isConnected || records.some(({ type, target, previousSibling }) => {
+      // A new row appended to #chat is reported on #chat, even when it is far below the selection.
+      if (type === 'childList' && previousSibling && target !== watchedArea && target.contains(watchedArea)) {
+        return !previousSibling.contains(watchedArea) && canMoveSelection(previousSibling);
+      }
+      return canMoveSelection(target);
+    })) schedule();
+  });
   function watchPlacement(area, overlay) {
-    if (area === watchedArea && overlay === watchedOverlay) return;
+    const previous = area?.closest('.mes')?.previousElementSibling ?? null;
+    if (area === watchedArea && overlay === watchedOverlay && previous === watchedPrevious) return;
     selectionLayout.disconnect();
-    watchedArea = area; watchedOverlay = overlay;
+    selectionContent.disconnect();
+    watchedArea = area; watchedOverlay = overlay; watchedPrevious = previous;
     if (!area) return;
     selectionLayout.observe(area);
     const chat = area.closest('#chat');
-    if (chat) selectionLayout.observe(chat);
+    if (chat) {
+      selectionLayout.observe(chat);
+      selectionContent.observe(chat, { attributes: true, characterData: true, childList: true, subtree: true });
+    }
+    // An adjacent image or expanding row can move the selection without resizing it.
+    if (previous) selectionLayout.observe(previous);
     selectionLayout.observe(overlay);
   }
   function placeToolbar(preferred, v, element, selectedRects = [], alternateY = null) {
@@ -1016,7 +863,7 @@ export function installSelectionHelper() {
       seen.add(key);
       for (const dx of [1, width / 2, width - 1]) for (const dy of [1, height / 2, height - 1]) {
         const hit = doc.elementsFromPoint(point.x + dx, point.y + dy)
-          .find(el => !el.closest('#qjs-selection-toolbar,#qjs-selection-float,#qjs-selection-confirm,#qjs-selection-notice,#qjs-selection-panel'));
+          .find(el => !el.closest('#qjs-selection-toolbar,#qjs-selection-confirm,#qjs-selection-notice,#qjs-selection-panel'));
         if (!hit || inspected.has(hit)) continue;
         inspected.add(hit);
         const control = hit.closest('button,a[href],input,select,textarea,summary,iframe,[role="button"],.interactable')
@@ -1032,7 +879,7 @@ export function installSelectionHelper() {
       for (const r of obstacles.values()) {
         if (!overlap(point, r)) continue;
         const offsets = [{ x: r.left - width - 8, y: point.y }, { x: r.right + 8, y: point.y }];
-        // The four action buttons stay on one of the two rows next to the text.
+        // The action buttons stay on one of the two rows next to the text.
         if (element !== toolbar) offsets.push({ x: point.x, y: r.top - height - 8 }, { x: point.x, y: r.bottom + 8 });
         for (const p of offsets) {
           const candidate = clampPoint(p.x, p.y, width, height, v);
@@ -1040,49 +887,36 @@ export function installSelectionHelper() {
         }
       }
     }
-    position(element, best);
+    if (element !== toolbar) { position(element, best); return; }
+    // Range and hit-test rectangles use viewport pixels. A zoomed or translated
+    // page can give fixed CSS insets a different scale and origin.
+    const css = host.getComputedStyle(toolbar);
+    const scaleX = width / parseFloat(css.width), scaleY = height / parseFloat(css.height);
+    if (scaleX > 0 && scaleY > 0) {
+      const left = parseFloat(css.left) + (best.x - bounds.left) / scaleX;
+      const top = parseFloat(css.top) + (best.y - bounds.top) / scaleY;
+      toolbar.style.setProperty('--qjs-selection-left', `${left}px`);
+      toolbar.style.setProperty('--qjs-selection-top', `${top}px`);
+    }
   }
   function update() {
     frame = 0; if (disposed) return;
     try {
       trash.hidden = !config.deleteEnabled; replace.hidden = !config.replaceEnabled; pencil.hidden = !config.editEnabled;
-      eye.hidden = config.persistentEye;
-      if (floating.parentElement?.classList.contains('captured-balls-container')) {
-        // Restore can measure a hidden eye as 50px; match the collector's scale.
-        const transform = host.getComputedStyle(floating).transform;
-        const scale = transform === 'none' ? 1 : Math.hypot(new host.DOMMatrixReadOnly(transform).a, new host.DOMMatrixReadOnly(transform).b);
-        const pixels = 34 / (scale || 1);
-        const size = `${pixels}px`;
-        if (floating.style.getPropertyValue('--qjs-selection-captured-size') !== size) floating.style.setProperty('--qjs-selection-captured-size', size);
-        // The collector emits invalid "--3px" margins when enlarging a 28px ball.
-        // Logical margins keep its scale and reserve the full visual footprint.
-        const margin = `${(34 - pixels) / 2}px`;
-        for (const property of ['margin-inline', 'margin-block']) {
-          if (floating.style.getPropertyValue(property) !== margin) floating.style.setProperty(property, margin, 'important');
-        }
-      } else if (floating.style.getPropertyValue('--qjs-selection-captured-size')) {
-        floating.style.removeProperty('--qjs-selection-captured-size');
-        floating.style.removeProperty('margin-inline'); floating.style.removeProperty('margin-block');
-      }
       if (inlineEdit || pending || !panel.hidden || !notice.hidden) layoutOverlays();
       if (inlineEdit || blocked() || pending || !panel.hidden || doc.querySelector('dialog[open]')) {
-        toolbar.hidden = floating.hidden = true;
+        toolbar.hidden = true;
         if (panelMode === 'replace' && !busy && pending?.area.isConnected) watchPlacement(pending.area, panel);
         else watchPlacement(null, null);
         return;
       }
-      picked = readSelection();
-      toolbar.hidden = !picked || (eye.hidden && trash.hidden && replace.hidden && pencil.hidden);
+      picked = actionsEnabled() ? readSelection() : null;
+      if (!picked) endpointMemory = null;
+      toolbar.hidden = !picked;
       if (toolbar.hidden) watchPlacement(null, null);
       else watchPlacement(picked.area, toolbar);
-      const s = host.getSelection();
-      const hasSelection = s && !s.isCollapsed && s.rangeCount > 0;
-      const target = config.persistentEye && !raw ? picked ?? visibleFloor() : null;
-      floating.hidden = config.persistentEye ? !raw && !target : !raw || !!hasSelection;
-      if (!floating.hidden) setEyeState(floating, !!raw, true);
-      if (picked && !toolbar.hidden) {
-        const isRaw = rawViews.get(picked.id)?.preview === picked.area;
-        setEyeState(eye, isRaw);
+      if (picked) {
+        const s = host.getSelection();
         const range = picked.range, backwards = s.focusNode === range.startContainer && s.focusOffset === range.startOffset;
         const focus = range.cloneRange(); focus.collapse(backwards);
         let rect = focus.getBoundingClientRect();
@@ -1102,13 +936,7 @@ export function installSelectionHelper() {
           placeToolbar({ x: rect.right + 12, y: useAbove ? above : below }, v, toolbar, [], alternateY);
         }
       }
-      if (!floating.hidden && !floatingManagedExternally()) {
-        const v = viewport();
-        const bounds = floating.getBoundingClientRect();
-        floatPosition = clampPoint(floatPosition?.x ?? v.left + v.width - bounds.width - 16, floatPosition?.y ?? v.top + v.height / 2, bounds.width, bounds.height, v);
-        position(floating, floatPosition);
-      }
-    } catch (e) { toolbar.hidden = floating.hidden = true; console.warn('[千机伞·选中文字助手]', e); }
+    } catch (e) { toolbar.hidden = true; console.warn('[千机伞·选中文字助手]', e); }
   }
   function schedule() { if (!frame && !disposed) frame = host.requestAnimationFrame(update); }
   // Prevent toolbar pointer focus from collapsing the native text selection.
@@ -1147,7 +975,7 @@ export function installSelectionHelper() {
     input.textContent = p.selected;
     range.insertNode(input);
     inlineEdit = { p, container, original, input };
-    inlineActions.hidden = false; toolbar.hidden = floating.hidden = true;
+    inlineActions.hidden = false; toolbar.hidden = true;
     input.focus({ preventScroll: true });
     const selection = host.getSelection(), caret = doc.createRange();
     caret.selectNodeContents(input); caret.collapse(false); selection.removeAllRanges(); selection.addRange(caret);
@@ -1175,36 +1003,12 @@ export function installSelectionHelper() {
     } catch (error) { console.error('[千机伞·选中文字助手]', error); notify('编辑或保存失败，请核对消息后再试。'); }
     finally { busy = false; schedule(); }
   });
-  listen(eye, 'click', () => {
-    const p = captureSelection();
-    if (!p || blocked() || !sameSnapshot(p, snapshot(p.id))) { notify('消息已变化，请重新选择。'); schedule(); return; }
-    if (rawViews.get(p.id)?.preview === p.area) { restoreRaw(p.id, true); schedule(); return; }
-    const location = p.start === undefined ? locateRenderedContext(p.area, p.range, p.text, true) : p;
-    restoreRaw();
-    const text = showRaw(p);
-    if (location && text.firstChild) {
-      const range = doc.createRange();
-      range.setStart(text.firstChild, location.start); range.setEnd(text.firstChild, location.end);
-      const selection = host.getSelection(); selection.removeAllRanges(); selection.addRange(range);
-      const v = viewport();
-      // Scroll the nearest scrollable chat container as well as outer containers.
-      for (let parent = text.parentElement; parent; parent = parent.parentElement) {
-        const css = host.getComputedStyle(parent);
-        if (!/(auto|scroll)/.test(css.overflowY) || parent.scrollHeight <= parent.clientHeight) continue;
-        const bounds = parent.getBoundingClientRect(), selected = range.getBoundingClientRect();
-        parent.scrollTop += selected.top - (Math.max(bounds.top, v.top) + Math.min(bounds.bottom, v.top + v.height)) / 2;
-      }
-      const selected = range.getBoundingClientRect();
-      if (selected.top < v.top || selected.bottom > v.top + v.height) host.scrollBy(0, selected.top - v.top - v.height / 2);
-    } else notify('已打开原文，但无法唯一确定原选区的位置，请重新选择。');
-    schedule();
-  });
   listen(trash, 'click', () => {
     if (!config.deleteEnabled) return;
     const p = captureEditableSelection();
     if (!p) return;
     pending = p; preview.textContent = p.text.slice(p.start, p.end);
-    overlay.hidden = false; toolbar.hidden = floating.hidden = true;
+    overlay.hidden = false; toolbar.hidden = true;
     layoutOverlays();
     // Focus only a button, never an input, so the keyboard stays closed.
     cancel.focus({ preventScroll: true });
@@ -1239,7 +1043,7 @@ export function installSelectionHelper() {
     if (blocked() || !sameSnapshot(p, snapshot(p.id))) { closeConfirm(); notify('消息或聊天已变化，已取消删除，请重新选择。'); return; }
     const located = p.area.isConnected && locateSource(p.area, p.range, p.text);
     if (p.range.toString() !== p.selected || !located || located.start !== p.start || located.end !== p.end) {
-      closeConfirm(); notify('显示内容已变化，请重新选择，或点眼睛查看原文。'); return;
+      closeConfirm(); notify('显示内容已变化，请重新选择。'); return;
     }
     busy = true; accept.disabled = cancel.disabled = true;
     try {
@@ -1248,43 +1052,16 @@ export function installSelectionHelper() {
     } catch (e) { console.error('[千机伞·选中文字助手]', e); notify('删除或保存失败，请核对消息并刷新后再试。'); }
     finally { busy = false; pending = null; overlay.hidden = true; accept.disabled = cancel.disabled = false; schedule(); }
   });
-  listen(floating, 'pointerdown', e => {
-    if (floatingManagedExternally()) { suppressClick = false; return; }
-    if (e.button !== 0) return;
-    e.preventDefault(); suppressClick = false;
-    const rect = floating.getBoundingClientRect(); drag = { id: e.pointerId, x: e.clientX, y: e.clientY, left: rect.left, top: rect.top, moved: false };
-    floating.setPointerCapture(e.pointerId);
+  listen(doc, 'selectionchange', () => {
+    if (actionsEnabled()) { protectEndpoints(); schedule(); }
   });
-  listen(floating, 'pointermove', e => {
-    if (floatingManagedExternally()) { drag = null; return; }
-    if (!drag || drag.id !== e.pointerId) return;
-    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-    if (Math.hypot(dx, dy) > 6) drag.moved = true;
-    if (drag.moved) { const bounds = floating.getBoundingClientRect(); floatPosition = clampPoint(drag.left + dx, drag.top + dy, bounds.width, bounds.height, viewport()); position(floating, floatPosition); }
-  });
-  listen(floating, 'pointerup', e => { if (drag?.id === e.pointerId) { suppressClick = drag.moved; drag = null; } });
-  listen(floating, 'pointercancel', () => { drag = null; suppressClick = true; });
-  listen(floating, 'click', () => {
-    if (suppressClick) { suppressClick = false; return; }
-    if (blocked() || pending || panelMode) return;
-    if (!config.persistentEye) { restoreRaw(undefined, true); schedule(); return; }
-    if (raw) { restoreRaw(undefined, true); schedule(); return; }
-    const target = visibleFloor();
-    if (!target) { schedule(); return; }
-    if (rawViews.has(target.id)) { restoreRaw(target.id, true); schedule(); return; }
-    const snap = snapshot(target.id);
-    if (!snap || snap.editing) { notify('当前楼层暂时无法查看原文。'); schedule(); return; }
-    const readingPosition = captureReadingPosition();
-    showRaw({ ...snap, area: target.area });
-    preserveReadingPosition(readingPosition);
-    schedule();
-  });
-  listen(doc, 'selectionchange', () => { protectEndpoints(); schedule(); });
   function scheduleVisibleUi() {
-    if (picked || raw || inlineEdit || pending || panelMode || config.persistentEye || !notice.hidden) schedule();
+    if (picked || inlineEdit || pending || panelMode || !notice.hidden) schedule();
   }
   listen(doc, 'scroll', scheduleVisibleUi, { capture: true, passive: true });
-  listen(doc, 'load', e => { if (watchedArea && e.target.closest?.('#chat')) schedule(); }, true);
+  for (const type of ['load', 'transitionend', 'animationend']) {
+    listen(doc, type, e => { if (watchedArea && e.target.closest?.('#chat') && canMoveSelection(e.target)) schedule(); }, true);
+  }
   listen(doc, 'scroll', () => {
     if (inlineEdit && Date.now() < inlineSettleUntil && !inlineVisibilityTimer) checkInlineViewport();
   }, { capture: true, passive: true });
@@ -1322,8 +1099,9 @@ export function installSelectionHelper() {
     if (disposed) return;
     disposed = true;
     cancelInlineEdit();
-    restoreRaw(); off.forEach(fn => { try { fn(); } catch {} }); nodes.forEach(el => el.remove());
+    off.forEach(fn => { try { fn(); } catch {} }); nodes.forEach(el => el.remove());
     selectionLayout.disconnect();
+    selectionContent.disconnect();
     host.cancelAnimationFrame(frame); host.clearTimeout(noticeTimer);
   }
   cleanup.openSettings = () => {

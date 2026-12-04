@@ -1,6 +1,6 @@
 import { NATIVE_DOCK_EVENT, REQUEST_BADGE } from './dock-compat.js';
 import { readPanelViewport } from './viewport.js';
-import { findTarget, fingerprint, floatingTarget, isDockedTarget, mayChangeFloatingTarget, targetKey } from './dock-targets.js';
+import { findTarget, fingerprint, floatingTarget, isDockedTarget, isSelectionActionFingerprint, mayChangeFloatingTarget, targetKey } from './dock-targets.js';
 
 const POSITION_KEY = 'st-tavern-tools-floating-positions';
 const MIN_DRAG = 5;
@@ -53,7 +53,8 @@ export function installFloatingPositions() {
     const positions = new Map();
     try {
         for (const [key, saved] of Object.entries(JSON.parse(localStorage.getItem(POSITION_KEY) || '{}'))) {
-            if (saved?.fingerprint && Number.isFinite(saved.x) && Number.isFinite(saved.y)) positions.set(key, saved);
+            if (saved?.fingerprint && !isSelectionActionFingerprint(saved.fingerprint)
+                && Number.isFinite(saved.x) && Number.isFinite(saved.y)) positions.set(key, saved);
         }
     } catch { /* local UI preferences may be unavailable */ }
 

@@ -52,6 +52,75 @@ async function sample(page) {
     return page.evaluate(measure);
 }
 
+async function checkTouchReselection(page) {
+    const offsets = await page.evaluate(() => {
+        const text = document.querySelector('.mes_text p').firstChild;
+        const selection = getSelection();
+        const set = (start, end) => {
+            selection.setBaseAndExtent(text, start, text, end);
+            document.dispatchEvent(new Event('selectionchange'));
+            return [selection.anchorOffset, selection.focusOffset];
+        };
+        set(1, 4);
+        set(1, 6);
+        const drag = set(2, 8);
+        const adjacentWord = set(8, 10);
+        set(8, 11);
+        const newWord = set(14, 16);
+        return {drag, adjacentWord, newWord};
+    });
+    assert.deepEqual(offsets, {drag: [1, 8], adjacentWord: [8, 10], newWord: [14, 16]});
+}
+
+async function checkActionSettings(page) {
+    await page.evaluate(() => window.cleanup.openSettings());
+    const toggles = page.locator('#qjs-selection-toggles label');
+    assert.deepEqual(await toggles.allTextContents(), ['删除', '替换', '编辑']);
+    for (const toggle of await toggles.all()) await toggle.click();
+    await page.locator('#qjs-selection-panel-close').click();
+    await page.evaluate(() => { window.geometryHits = 0; });
+    await page.evaluate(selectWord, '示例');
+    await sample(page);
+    assert.equal(await page.locator('#qjs-selection-toolbar').isVisible(), false);
+    assert.equal(await page.evaluate(() => window.geometryHits), 0);
+    await page.evaluate(() => window.cleanup.openSettings());
+    await toggles.filter({hasText:'替换'}).click();
+    await page.locator('#qjs-selection-panel-close').click();
+    await page.evaluate(selectWord, '示例');
+    await page.locator('#qjs-selection-replace').waitFor();
+    assert.equal(await page.locator('#qjs-selection-toolbar button:visible').count(), 1);
+}
+
+async function checkThemedPlacement(page) {
+    await page.evaluate(() => {
+        document.querySelector('.mes').style.paddingTop = '250px';
+        document.querySelector('.mes_text p + p').style.marginTop = '110px';
+        document.querySelector('#chat').style.bottom = '60px';
+    });
+    for (const css of ['body { zoom: .72 }', 'body { height:100dvh; transform:translate(16px,-100px) }',
+        '[role=toolbar] { transition:all .3s ease-in-out !important }']) {
+        const style = await page.addStyleTag({content:css});
+        for (const word of ['示例', '测试选区']) {
+            await page.evaluate(selectWord, word);
+            // Sample each paint, including the first placement after reselecting.
+            const frames = await page.evaluate(async () => {
+                const actual = [];
+                for (let i = 0; i < 12; ++i) {
+                    await new Promise(requestAnimationFrame);
+                    const focus = getSelection().getRangeAt(0).cloneRange();
+                    focus.collapse(false);
+                    const r = focus.getBoundingClientRect(), box = document.getElementById('qjs-selection-toolbar').getBoundingClientRect();
+                    actual.push([box.top - r.bottom, box.left, box.width, r.right]);
+                }
+                return actual;
+            });
+            assert.ok(frames.every(([gap]) => Math.abs(gap - 22) < 1), css + ' placed a visible frame away from its selected word: ' + JSON.stringify(frames));
+            assert.ok(frames.every(([, x, width, end]) => x <= end + 13 && x + width >= end - 1), css + ' detached toolbar horizontally');
+        }
+        await style.evaluate(el => el.remove());
+    }
+}
+
 async function run() {
     const browser = await chromium.launch({headless: true, executablePath: process.env.CHROMIUM_PATH});
     try {
@@ -71,13 +140,17 @@ async function run() {
         await page.goto(origin, {waitUntil: 'networkidle'});
         await page.evaluate(async () => {
             const chat = [{mes: document.querySelector('.mes_text').textContent, swipe_id: 0}];
-            const ctx = {chat, chatId: 'reading', characterId: 1, extensionSettings: {}};
+            const ctx = {chat, chatId: 'reading', characterId: 1,
+                extensionSettings: {st_tavern_tools: {selectionHelperOptions: {persistentEye: true}}}, saveSettingsDebounced() {}};
             window.SillyTavern = {getContext: () => ctx};
             const {installSelectionHelper} = await import('/src/selection-helper.js');
             window.cleanup = installSelectionHelper();
         });
         await page.evaluate(selectWord, '示例');
         await page.getByRole('toolbar', {name: '选中文字操作'}).waitFor();
+        assert.deepEqual(await page.locator('#qjs-selection-toolbar button').evaluateAll(buttons => buttons.map(b => b.title)),
+            ['删除选中文字', '替换选中文字', '编辑选中文字']);
+        assert.equal(await page.locator('#qjs-selection-eye, #qjs-selection-float, #qjs-selection-persistent-eye').count(), 0);
         const baseline = await sample(page);
         await page.evaluate(() => {
             const hitTest = document.elementsFromPoint.bind(document);
@@ -166,6 +239,50 @@ async function run() {
             const toolbar = document.getElementById('qjs-selection-toolbar').getBoundingClientRect();
             return Math.abs(toolbar.top - previous - 37) < 2;
         }, restored.toolbar[1]);
+        // Both rows precede the selection. Growing the first moves the selected
+        // text without resizing it, the chat, or even its immediate neighbour.
+        await page.evaluate(() => {
+            const chat = document.getElementById('chat');
+            chat.style.overflowAnchor = 'none';
+            const fragment = document.createDocumentFragment();
+            for (const label of ['earlier', 'adjacent']) {
+                const row = document.createElement('div');
+                row.className = 'mes'; row.dataset.reflow = label;
+                row.style.cssText = 'height:1px;min-height:0;padding:0';
+                fragment.append(row);
+            }
+            chat.prepend(fragment);
+        });
+        const beforeReflow = await sample(page);
+        await page.evaluate(() => { document.querySelector('[data-reflow=earlier]').style.height = '81px'; });
+        await page.waitForFunction(previous => Math.abs(
+            document.getElementById('qjs-selection-toolbar').getBoundingClientRect().top - previous - 80) < 2,
+            beforeReflow.toolbar[1]);
+        const afterReflow = await sample(page);
+        assert.equal(afterReflow.active[1] - beforeReflow.active[1], 80, 'preceding row moved only the selection position');
+        assert.ok(afterReflow.activeGap <= 36, 'toolbar followed the stationary selection after preceding content grew');
+        await page.evaluate(() => {
+            const later = document.createElement('div'); later.dataset.reflow = 'later';
+            later.append(document.createTextNode(''));
+            document.getElementById('chat').append(later);
+        });
+        await sample(page);
+        const subsequentHits = await page.evaluate(async () => {
+            const later = document.querySelector('[data-reflow=later]');
+            window.geometryHits = 0;
+            for (let i = 0; i < 8; i++) {
+                later.firstChild.appendData('abc');
+                document.getElementById('chat').append(document.createComment('following row marker'));
+                await new Promise(resolve => requestAnimationFrame(resolve));
+            }
+            return window.geometryHits;
+        });
+        assert.equal(subsequentHits, 0, 'streaming tokens below the selection should not reposition the toolbar');
+        await page.evaluate(() => { document.querySelectorAll('[data-reflow]').forEach(row => row.remove()); });
+        await checkThemedPlacement(page);
+        await checkTouchReselection(page);
+        await checkActionSettings(page);
+        assert.deepEqual(errors, []);
         await page.evaluate(() => window.cleanup());
     } finally { await browser.close(); }
 }

@@ -52,6 +52,33 @@ test('卡库默认只读，显式偏好保存保留其他设置并在下次读�
     } finally { globalThis.SillyTavern = previous; }
 });
 
+test('升级移除旧原文眼睛偏好，保留已有操作开关和快捷语分组', async () => {
+    const { KEY, readConfig, writeConfig } = await import(`${path}config.js`);
+    const previous = globalThis.SillyTavern;
+    const actions = {
+        editEnabled: false, deleteEnabled: true, replaceEnabled: false,
+        groups: [{ id: 'notes', name: '备注', phrases: [{ id: 'p1', text: '保留' }] }],
+    };
+    const legacy = { ...actions, persistentEye: true };
+    let saves = 0;
+    const context = {
+        extensionSettings: { [KEY]: { selectionHelper: true, selectionHelperOptions: legacy } },
+        saveSettingsDebounced() { saves++; },
+    };
+    globalThis.SillyTavern = { getContext: () => context };
+    try {
+        assert.deepEqual(readConfig().selectionHelperOptions, actions);
+        assert.equal(legacy.persistentEye, true);
+        assert.equal(saves, 0);
+        writeConfig({ selectionHelper: false });
+        assert.deepEqual(context.extensionSettings[KEY].selectionHelperOptions, actions);
+        writeConfig({ selectionHelper: true, selectionHelperOptions: legacy });
+        assert.deepEqual(readConfig().selectionHelperOptions, actions);
+        assert.deepEqual(context.extensionSettings[KEY].selectionHelperOptions, actions);
+        assert.equal(saves, 2);
+    } finally { globalThis.SillyTavern = previous; }
+});
+
 test('文件夹只归类卡片引用，批量移动和删除不改角色数据或其他设置', async () => {
     const { groupLibraryCards, saveLibraryFolder, moveLibraryCards, deleteLibraryFolder } = await import(`${path}folders.js`);
     const previous = globalThis.SillyTavern;

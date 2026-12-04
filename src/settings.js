@@ -20,7 +20,7 @@ export function mountToolbox(root, { apply, manageDock, addDock, revealDock, mou
           <label class="tool-control"><span>正文局部编辑<small>连点正文三下，编辑段落或选区</small></span><input type="checkbox" data-setting="editor"></label>
           <label class="tool-control"><span>整楼编辑<small>连点正文四下，打开原生编辑器</small></span><input type="checkbox" data-setting="floorEditor"></label>
           <div class="tool-parent">
-            <label class="tool-control"><span>选中文字助手<small>选中同一楼的正文，可编辑、删除、替换或查看原文</small></span><input type="checkbox" data-setting="selectionHelper"></label>
+            <label class="tool-control"><span>选中文字助手<small>选中同一楼的正文后，可编辑、删除或替换所选文字</small></span><input type="checkbox" data-setting="selectionHelper"></label>
             <div class="tool-children tool-actions" data-selection-actions hidden>
               <button type="button">选中文字助手设置</button>
             </div>

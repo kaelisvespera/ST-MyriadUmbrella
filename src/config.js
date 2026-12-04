@@ -5,6 +5,14 @@ import { MAX_DOCK_COLUMNS, MAX_DOCK_ROWS } from './dock-geometry.js';
 export const KEY = 'st_tavern_tools';
 const defaults = { dock: false, floatingPositions: false, sendReroll: false, locateReply: false, editor: false, floorEditor: false, dropdownBeautify: false, recentChatGroups: false, wordCount: false, timeFormat: false, lorebookEmbed: false, detailsCollapse: false, toast: 'off', dockItems: [], presetToggles: false, presetGrouping: false, presetGroupingEditButtonInMenu: false, presetMobileWholeRowDrag: true, presetVueDragLocked: false, foldersEnabled: false, charLayout: 'grid' };
 
+function removeLegacyEye(config) {
+    if (Object.hasOwn(config.selectionHelperOptions ?? {}, 'persistentEye')) {
+        config.selectionHelperOptions = { ...config.selectionHelperOptions };
+        delete config.selectionHelperOptions.persistentEye;
+    }
+    return config;
+}
+
 export function readConfig() {
     const config = { ...defaults, floorActions: [], selectionHelper: false, ...getHost().extensionSettings[KEY] };
     config.toast = config.toast === 'off' ? 'off' : 'bar';
@@ -12,12 +20,12 @@ export function readConfig() {
     config.dockColumns = Number.isInteger(config.dockColumns) ? Math.max(1, Math.min(MAX_DOCK_COLUMNS, config.dockColumns)) : 1;
     config.dockRows = Number.isInteger(config.dockRows) ? Math.max(0, Math.min(MAX_DOCK_ROWS, config.dockRows)) : 0;
     delete config.charImage;
-    return config;
+    return removeLegacyEye(config);
 }
 
 export function writeConfig(patch) {
     const ctx = getHost();
-    const next = { ...readConfig(), ...patch };
+    const next = removeLegacyEye({ ...readConfig(), ...patch });
     ctx.extensionSettings[KEY] = next;
     ctx.saveSettingsDebounced();
     return next;

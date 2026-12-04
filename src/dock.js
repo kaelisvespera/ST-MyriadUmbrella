@@ -1,5 +1,5 @@
 import { BALL_SIZE, DOCK_Z_INDEX, HUB_SIZE, RAIL_PADDING, SLOT_GAP, SLOT_SIZE, layoutDock, settleDock } from './dock-geometry.js';
-import { actionTarget, findTarget, fingerprint, floatingTarget, holdTarget, mayChangeFloatingTarget, placeTarget, releaseTarget, suppressCoordinateStart, targetKey } from './dock-targets.js';
+import { actionTarget, findTarget, fingerprint, floatingTarget, holdTarget, isSelectionActionFingerprint, mayChangeFloatingTarget, placeTarget, releaseTarget, suppressCoordinateStart, targetKey } from './dock-targets.js';
 import { activateCompatibleTarget, dockCompatibility, dropCompatibleTarget, prepareCompatibleTarget, NATIVE_DOCK_EVENT, REQUEST_BADGE } from './dock-compat.js';
 import { readConfig, writeConfig } from './config.js';
 import { notify } from './host.js';
@@ -106,7 +106,7 @@ export function installDock({ onDrop } = {}) {
     let position = { x: window.innerWidth - HUB_SIZE, y: 100, edge: 'right' };
     try { Object.assign(position, JSON.parse(localStorage.getItem(POSITION_KEY) || '{}')); } catch { /* device-local position is disposable */ }
     let dockConfig = readConfig();
-    let items = dockConfig.dockItems;
+    let items = dockConfig.dockItems.filter(item => !isSelectionActionFingerprint(item.fingerprint));
     let open = false;
     let gesture = null;
     let dragged = false;
