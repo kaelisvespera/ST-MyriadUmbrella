@@ -145,6 +145,21 @@ test('同步监控保留 fetch 参数与结果，并行请求结束半秒后转�
     stop(); assert.equal(target.fetch, originalFetch);
 });
 
+test('复用正在写入的 XHR 并改为读取后，同步指示恢复空闲', async () => {
+    const { installSyncStatus } = await import(`${path}sync-status.js`);
+    class Xhr extends EventTarget { open() {} }
+    const states = [];
+    const stop = installSyncStatus(busy => states.push(busy), { fetch, XMLHttpRequest: Xhr });
+    try {
+        const request = new Xhr();
+        request.open('POST', '/save');
+        request.dispatchEvent(new Event('loadstart'));
+        request.open('GET', '/read');
+        await new Promise(resolve => setTimeout(resolve, 520));
+        assert.deepEqual(states, [false, true, false]);
+    } finally { stop(); }
+});
+
 test('停用取消空闲更新并保留其他扩展后来安装的网络包装', async () => {
     const { installSyncStatus } = await import(`${path}sync-status.js`);
     const result = Promise.resolve(new Response('unchanged'));
@@ -194,6 +209,11 @@ test('只读开场白保留正文，兼容两种卡片字段，空开场不凑�
     assert.deepEqual(getGreetings({ first_mes: '原生开场', data: { alternate_greetings: ['另一个开场'] } }), ['原生开场', '另一个开场']);
     assert.deepEqual(getGreetings({ data: { first_mes: '', alternate_greetings: [] } }), []);
     assert.equal(greetingCount({ shallow: true }), null);
+    for (const invalid of ['未分项的文本', {}]) {
+        const imported = { first_mes: '原生开场', data: { alternate_greetings: invalid } };
+        assert.equal(greetingCount(imported), 1);
+        assert.deepEqual(getGreetings(imported), ['原生开场']);
+    }
 });
 
 test('主页主题将透明色合成到实色底板，通知原有黑白回退保持不变', async () => {
@@ -694,6 +714,31 @@ test('移动收纳球取消按压时不触发展开', async () => {
     pointer('pointerdown', 0); pointer('pointermove', 30); pointer('pointerup', 30); button.dispatchEvent(new Event('click'));
     assert.equal(count, 0);
     cleanup();
+});
+
+test('收纳球只追踪按下的主指针，长按中断后仍可用键盘展开', async t => {
+    const { bindPressActions } = await import(`${path}press.js`);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const button = new EventTarget();
+    const actions = [];
+    const cleanup = bindPressActions(button, { click: () => actions.push('expand'), hold: () => actions.push('manage') });
+    const fire = (type, props) => button.dispatchEvent(Object.assign(new Event(type), props));
+    const primary = { button: 0, clientX: 0, clientY: 0, pointerId: 1, isPrimary: true };
+    const secondary = { ...primary, pointerId: 2, isPrimary: false };
+    try {
+        fire('pointerdown', primary);
+        t.mock.timers.tick(200);
+        fire('pointerdown', secondary);
+        fire('pointermove', { ...secondary, clientX: 40 });
+        fire('pointerup', secondary);
+        t.mock.timers.tick(300);
+        assert.deepEqual(actions, ['manage']);
+        fire('pointercancel', primary);
+        fire('click', { detail: 0 });
+        assert.deepEqual(actions, ['manage', 'expand']);
+    } finally {
+        cleanup();
+    }
 });
 
 test('实际宿主 EventEmitter 能让编辑消费者读取新正文并保留其修改', async () => {

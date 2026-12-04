@@ -1,14 +1,15 @@
-import { getHost, notify, retractInput, triggerRegenerate } from './host.js';
+import { getHost, installSlashCommands, notify, retractInput, triggerRegenerate } from './host.js';
 import { chatNavigationReplies } from './chat-navigation.js';
 
 export function registerCommands() {
-    const ctx = getHost();
-    const add = (name, help, action) => ctx.SlashCommandParser.addCommandObject(ctx.SlashCommand.fromProps({
-        name, helpString: help,
+    const command = (name, helpString, action) => ({
+        name, helpString,
         callback: async () => { try { await action(); } catch (error) { notify(error.message, 'warning'); } return ''; },
-    }));
-    add('tt-reroll', '执行酒馆原生重新生成。', triggerRegenerate);
-    add('tt-retract', '撤回最后一条用户消息及后续回复，将原文放回空输入框，等待手动发送。', () => retractInput());
+    });
+    return installSlashCommands(getHost(), [
+        command('tt-reroll', '执行酒馆原生重新生成。', triggerRegenerate),
+        command('tt-retract', '撤回最后一条用户消息及后续回复，将原文放回空输入框，等待手动发送。', () => retractInput()),
+    ]);
 }
 
 const quickReplySetName = '千机伞';

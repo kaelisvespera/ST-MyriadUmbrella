@@ -44,15 +44,16 @@ export function installSyncStatus(onChange, target = globalThis) {
         // XHR request events keep send() and its caller's stack untouched.
         let finish = null;
         const start = () => { if (active) finish = begin(); };
-        const cleanup = () => {
+        // Reopening an in-flight XHR can replace it without firing loadend.
+        const end = () => {
+            finish?.();
             this.removeEventListener('loadstart', start);
             this.removeEventListener('loadend', end);
             listeners.delete(this);
         };
-        const end = () => { finish?.(); cleanup(); };
         this.addEventListener('loadstart', start, { once: true });
         this.addEventListener('loadend', end, { once: true });
-        listeners.set(this, cleanup);
+        listeners.set(this, end);
         return result;
     }
     // Identify the transport relay as the global API in stack-based diagnostics.

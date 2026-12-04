@@ -4,7 +4,7 @@ import { getObjectPath, setObjectPath } from './preset/util.js';
 import { installZeroPresetSaveBridge } from './preset/zero-groups.js';
 import { event_types, eventSource } from '@sillytavern/script';
 import { oai_settings, promptManager } from '@sillytavern/scripts/openai';
-import { applyPresetGroupDeletedCleanup, applyPresetGroupImportCleanup, applyPresetPromptGroupExtensionPayloadToMemory, resetPresetPromptGroupRuntimeState } from './preset/groupState.js';
+import { applyPresetGroupDeletedCleanup, applyPresetGroupImportCleanup, applyPresetPromptGroupExtensionPayloadToMemory, removePresetGroupEventHandlers, resetPresetPromptGroupRuntimeState } from './preset/groupState.js';
 import { installPresetRenameSaveTracking, removePresetRenameSaveTracking } from './preset/renameSave.js';
 import { applyPresetSaveOptimization, applyPresetToggleOptimization } from './preset/saveToggle.js';
 import { configurePresetOptimizations, settings, setPresetGroupingEnabled } from './preset/state.js';
@@ -79,5 +79,6 @@ export function disablePresetGrouping() {
     removeZeroBridge = undefined;
     for (const event of hostEvents) eventSource.removeListener(event, refresh);
     applyPresetGrouping();
+    removePresetGroupEventHandlers();
     removePresetRenameSaveTracking();
 }

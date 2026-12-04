@@ -559,6 +559,22 @@ function applyPresetGroupRenameCleanup() {
     eventSource.on(event_types.PRESET_RENAMED, renamedHandler);
 }
 
+function removePresetGroupEventHandlers() {
+    for (const [key, type] of [
+        [PRESET_GROUP_PRESET_DELETED_HANDLER_KEY, event_types.PRESET_DELETED],
+        [PRESET_GROUP_PRESET_IMPORT_HANDLER_KEY, event_types.OAI_PRESET_IMPORT_READY],
+    ]) {
+        if (extensionState[key]) eventSource.removeListener(type, extensionState[key]);
+        delete extensionState[key];
+    }
+    const rename = extensionState[PRESET_GROUP_PRESET_RENAMED_HANDLER_KEY];
+    if (rename) {
+        eventSource.removeListener(event_types.PRESET_RENAMED_BEFORE, rename.beforeHandler);
+        eventSource.removeListener(event_types.PRESET_RENAMED, rename.renamedHandler);
+        delete extensionState[PRESET_GROUP_PRESET_RENAMED_HANDLER_KEY];
+    }
+}
+
 async function handlePresetPromptGroupRenamedBefore(event) {
     if (!isPresetGroupingEnabled() || event?.apiId !== 'openai' || !event.oldName || !event.newName) {
         return;
@@ -784,6 +800,7 @@ function resetPresetPromptGroupRuntimeState(presetName = null) {
 }
 
 export {
+    removePresetGroupEventHandlers,
     applyPresetGroupDeletedCleanup,
     applyPresetGroupImportCleanup,
     applyPresetGroupRenameCleanup,

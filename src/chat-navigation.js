@@ -1,4 +1,4 @@
-import { getHost, notify } from './host.js';
+import { getHost, installSlashCommands, notify } from './host.js';
 import { observeVeridisRewrites } from './veridis-rewrite.js';
 import { RED_BIRD_THINK } from './details-collapse.js';
 
@@ -151,16 +151,14 @@ async function openFloorPicker() {
 }
 
 export function registerChatNavigationCommands(context = getHost()) {
-    for (const [, name, helpString, action] of commands) {
-        context.SlashCommandParser.addCommandObject(context.SlashCommand.fromProps({
-            name, helpString,
-            callback: async () => {
-                try { await action(); }
-                catch (error) { notify(error.message, 'warning'); }
-                return '';
-            },
-        }));
-    }
+    return installSlashCommands(context, commands.map(([, name, helpString, action]) => ({
+        name, helpString,
+        callback: async () => {
+            try { await action(); }
+            catch (error) { notify(error.message, 'warning'); }
+            return '';
+        },
+    })));
 }
 
 const generatedReplyTypes = new Set(['normal', 'continue', 'regenerate', 'swipe', 'append', 'appendFinal']);

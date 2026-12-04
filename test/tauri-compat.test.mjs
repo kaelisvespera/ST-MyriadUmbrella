@@ -2,8 +2,26 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { isCompactHome } from '../src/home-window.js';
-import { retractInput } from '../src/host.js';
+import { installSlashCommands, retractInput } from '../src/host.js';
 import { installTauriBack } from '../src/tauri-back.js';
+
+test('disabling slash commands retires callbacks and preserves other owners of names and aliases', () => {
+    const earlier = {}, later = {}, commands = { tf: earlier };
+    const ctx = { SlashCommand: { fromProps: props => props }, SlashCommandParser: {
+        commands, addCommandObject(command) {
+            for (const name of [command.name, ...command.aliases]) commands[name] = command;
+        },
+    } };
+    let calls = 0;
+    const stop = installSlashCommands(ctx, [{ name: 'timeformat', aliases: ['tf', 'alias'], callback: () => ++calls }]);
+    const saved = commands.tf;
+    assert.equal(saved.callback(), 1);
+    commands.alias = later;
+    stop();
+    assert.deepEqual(commands, { tf: earlier, alias: later });
+    assert.equal(saved.callback(), '');
+    assert.equal(calls, 1);
+});
 
 test('TT mobile hosts use the compact home even at tablet widths', () => {
     assert.equal(isCompactHome({ innerWidth: 820, __TAURITAVERN_HOST__: { kind: 'mobile' } }), true);

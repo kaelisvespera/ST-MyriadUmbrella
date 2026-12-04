@@ -12,11 +12,13 @@ export function fingerprint(element) {
     const compatibility = dockCompatibility(element);
     if (compatibility) return { elementId: compatibility.elementId || '', scriptId: '', classSelector: compatibility.selector || '', title: clean(element.getAttribute('title') || element.getAttribute('aria-label')) };
     const classes = Array.from(element.classList || []).filter(token => !/^(active|open|hover|focus|dragging|ui-)/i.test(token)).slice(0, 4);
+    const title = clean(element.getAttribute('title') || element.getAttribute('aria-label'));
+    const owner = classes.length || title ? element.closest('[script_id]') : element;
     return {
         elementId: element.id || '',
-        scriptId: element.getAttribute('script_id') || element.closest('[script_id]')?.getAttribute('script_id') || '',
+        scriptId: owner?.getAttribute('script_id') || '',
         classSelector: classes.map(value => `.${CSS.escape(value)}`).join(''),
-        title: clean(element.getAttribute('title') || element.getAttribute('aria-label')),
+        title,
     };
 }
 
@@ -33,7 +35,10 @@ export function actionTarget(element) {
 
 function targetSelector(value) {
     if (value.elementId) return '#' + CSS.escape(value.elementId);
-    return value.scriptId ? `[script_id="${CSS.escape(value.scriptId)}"]${value.classSelector || ''}` : value.classSelector;
+    if (!value.scriptId) return value.classSelector;
+    const owner = `[script_id="${CSS.escape(value.scriptId)}"]`;
+    if (value.classSelector) return `${owner}${value.classSelector},${owner} ${value.classSelector}`;
+    return value.title ? `${owner},${owner} :is([title],[aria-label])` : owner;
 }
 
 // A missing plugin can stay in the saved settings for months. During a
@@ -62,6 +67,7 @@ export function findTarget(value, documentRef = document) {
     const selector = targetSelector(value);
     if (!selector) return null;
     const matches = Array.from(documentRef.querySelectorAll(selector)).filter(element => !element.closest(redBirdPanels)
+        && (!value.scriptId || element.closest('[script_id]')?.getAttribute('script_id') === value.scriptId)
         && (!value.title || clean(element.getAttribute('title') || element.getAttribute('aria-label')) === value.title));
     return matches.length === 1 ? matches[0] : null;
 }

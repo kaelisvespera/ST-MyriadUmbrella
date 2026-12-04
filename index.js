@@ -3,7 +3,7 @@ import { readConfig } from './src/config.js';
 import { installDock } from './src/dock.js';
 import { installFloatingPositions } from './src/floating-positions.js';
 import { installEditor } from './src/editor.js';
-import { getHost, notify } from './src/host.js';
+import { getHost, installSlashCommands, notify } from './src/host.js';
 import { migrateQuickReplies, registerCommands } from './src/reroll.js';
 import { installHome } from './src/home.js';
 import { applyToast } from './src/toast.js';
@@ -36,6 +36,7 @@ let cleanupCharacterFolders = null;
 let cleanupTauriBack = null;
 let cleanupDetailsCollapse = null;
 let cleanupReplyLocation = null;
+const commandCleanups = [];
 
 const optionalTools = {
     dropdownBeautify: config => installDropdownBeautify(config.dropdownTheme),
@@ -94,18 +95,16 @@ function init() {
     });
     cleanupTauriBack = installTauriBack(() => activeTools.get('selectionHelper')?.handleBack()
         || home?.handleBack() || dock?.handleBack?.());
-    registerCommands();
-    registerChatNavigationCommands();
-    const { SlashCommandParser, SlashCommand } = getHost();
-    SlashCommandParser?.addCommandObject(SlashCommand.fromProps({
+    commandCleanups.push(registerCommands(), registerChatNavigationCommands(), installSlashCommands(getHost(), [{
         name: 'timeformat', aliases: ['tf'], helpString: '打开千机伞的聊天时间格式设置',
         callback: () => { home?.openTimeFormat(); return ''; },
-    }));
+    }]));
     void migrateQuickReplies().catch(error => { console.error('[千机伞] QR 集合更名失败', error); notify(error.message, 'warning'); });
     apply();
 }
 
 export function disable() {
+    for (const cleanup of commandCleanups.splice(0)) cleanup();
     for (const stop of activeTools.values()) stop?.();
     activeTools.clear();
     const ctx = getHost();

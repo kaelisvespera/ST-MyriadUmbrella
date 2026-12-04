@@ -68,10 +68,12 @@ export function installZeroPresetSaveBridge(manager, { getZeroState, getGroupSta
         snapshots.set(name, presetOrderIds(presets?.[at]));
     }
     const save = async function (name, preset, ...args) {
+        // Another extension may retain this wrapper after ours is switched off.
+        if (!active) return prior.call(this, name, preset, ...args);
         const old = snapshots.get(name);
         const ids = presetOrderIds(preset);
         const zero = getZeroState();
-        const stack = active && zero && preset ? new Error().stack : '';
+        const stack = zero && preset ? new Error().stack : '';
         const isZero = isZeroPresetSave(stack);
         const inherits = /\b(?:performStitch|performSingleClone)\b[^\n]*\/preset-manager\/stitch\.js[?:]/i.test(stack ?? '');
         const groups = isZero && old
@@ -79,7 +81,7 @@ export function installZeroPresetSaveBridge(manager, { getZeroState, getGroupSta
             : null;
         const outgoing = groups ? setGroupState(preset, groups) : preset;
         const result = await prior.call(this, name, outgoing, ...args);
-        if (preset?.prompt_order) snapshots.set(name, ids);
+        if (active && preset?.prompt_order) snapshots.set(name, ids);
         if (isZero && active) {
             // TT's skipUpdate saves to disk without replacing the cached object.
             // Zero mutates that object, so keep its group payload in step too.
@@ -89,5 +91,9 @@ export function installZeroPresetSaveBridge(manager, { getZeroState, getGroupSta
         return result;
     };
     manager.savePreset = save;
-    return () => { active = false; if (manager.savePreset === save) manager.savePreset = prior; };
+    return () => {
+        active = false;
+        snapshots.clear();
+        if (manager.savePreset === save) manager.savePreset = prior;
+    };
 }

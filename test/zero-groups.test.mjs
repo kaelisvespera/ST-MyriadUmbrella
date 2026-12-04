@@ -5,6 +5,17 @@ import { groupZeroAdditions, installZeroPresetSaveBridge, presetOrderIds } from 
 
 const stored = { groups: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }], prompts: { a1: { groupId: 'a' }, a2: { groupId: 'a' }, b1: { groupId: 'b' } } };
 const order = ids => [{ character_id: 100001, order: ids.map(identifier => ({ identifier, enabled: false })) }];
+test('disabled Zero bridge passes through when another plugin retains its wrapper', async () => {
+    const calls = [];
+    const manager = { async savePreset(...args) { calls.push([this, ...args]); return 'saved'; } };
+    const stop = installZeroPresetSaveBridge(manager, {getZeroState() { throw new Error('disabled bridge reached'); }});
+    const retained = manager.savePreset;
+    manager.savePreset = function (...args) { return retained.apply(this, args); };
+    stop();
+    const preset = {prompt_order: order(['a'])};
+    assert.equal(await manager.savePreset('one', preset), 'saved');
+    assert.deepEqual(calls, [[manager, 'one', preset]]);
+});
 test('Zero clone and stitch inherit a destination, while independent entries stay ungrouped', () => {
     const previous = ['a1','a2','b1','outside'];
     const after = ['first','a1','clone','stitched','a2','b1','explicit','outside','last'];

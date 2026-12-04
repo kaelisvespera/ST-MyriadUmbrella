@@ -69,10 +69,6 @@ function mountCharacterFolders(host) {
         selection.hidden = !managing;
         selection.querySelector('[data-selected]').textContent = `已选 ${selected.size}`;
         move.disabled = !selected.size || target.value === '?';
-        for (const row of stack.querySelectorAll('[data-st-tools-avatar]')) {
-            if (managing) row.dataset.stToolsSelected = String(selected.has(row.dataset.stToolsAvatar));
-            else delete row.dataset.stToolsSelected;
-        }
     }
 
     function showForm(id, name = '') {
@@ -89,7 +85,11 @@ function mountCharacterFolders(host) {
             if (managing && editable) {
                 const tools = document.createElement('div'); tools.className = 'folder-tools';
                 const all = document.createElement('button'); all.type = 'button'; all.className = 'menu_button'; all.textContent = '全选本组';
-                all.addEventListener('click', () => { for (const entity of items) selected.add(entity.item.avatar); updateSelection(); }); tools.append(all);
+                all.addEventListener('click', () => {
+                    for (const entity of items) selected.add(entity.item.avatar);
+                    for (const row of body.querySelectorAll('[data-st-tools-avatar]')) row.dataset.stToolsSelected = 'true';
+                    updateSelection();
+                }); tools.append(all);
                 if (id) {
                     const rename = document.createElement('button'); rename.type = 'button'; rename.className = 'menu_button'; rename.textContent = '改名'; rename.addEventListener('click', () => showForm(id, name));
                     const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'menu_button'; remove.textContent = '删除文件夹'; remove.title = '删除文件夹，角色卡移至未分类';
@@ -106,10 +106,13 @@ function mountCharacterFolders(host) {
                 const end = Math.min(shown + 24, items.length);
                 for (; shown < end; shown++) {
                     const entity = items[shown]; const row = host.row(entity);
-                    if (entity.type === 'character') row.dataset.stToolsAvatar = entity.item.avatar;
+                    if (entity.type === 'character') {
+                        row.dataset.stToolsAvatar = entity.item.avatar;
+                        if (managing) row.dataset.stToolsSelected = String(selected.has(entity.item.avatar));
+                    }
                     fragment.append(row);
                 }
-                rows.append(fragment); more.hidden = shown >= items.length; updateSelection();
+                rows.append(fragment); more.hidden = shown >= items.length;
                 if (!managing) host.bindRows();
             }
             more.addEventListener('click', () => run(appendBatch)); body.append(rows, more); appendBatch();
@@ -158,6 +161,7 @@ function mountCharacterFolders(host) {
         event.preventDefault(); event.stopImmediatePropagation();
         const avatar = row.dataset.stToolsAvatar;
         if (selected.has(avatar)) selected.delete(avatar); else selected.add(avatar);
+        row.dataset.stToolsSelected = String(selected.has(avatar));
         updateSelection();
     }, true);
 

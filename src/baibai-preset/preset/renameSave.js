@@ -9,6 +9,7 @@ export function installPresetRenameSaveTracking() {
     const originalFetch = globalThis.fetch;
     const state = { originalFetch, wrappedFetch: null };
     state.wrappedFetch = function (input, init) {
+        if (extensionState.presetRenameSaveTracking !== state) return originalFetch.apply(globalThis, arguments);
         const body = isPresetSaveRequest(input, init) ? readPresetSaveBodySync(init) : null;
         const promise = originalFetch.call(globalThis, input, init);
         if (isOpenAiPresetSaveBody(body)) trackOpenAiPresetSaveRequest(state, body, promise);
@@ -20,10 +21,9 @@ export function installPresetRenameSaveTracking() {
 
 export function removePresetRenameSaveTracking() {
     const state = extensionState.presetRenameSaveTracking;
-    if (state && globalThis.fetch === state.wrappedFetch) {
-        globalThis.fetch = state.originalFetch;
-        delete extensionState.presetRenameSaveTracking;
-    }
+    if (!state) return;
+    if (globalThis.fetch === state.wrappedFetch) globalThis.fetch = state.originalFetch;
+    delete extensionState.presetRenameSaveTracking;
 }
 
 function isPresetSaveRequest(input, init) {

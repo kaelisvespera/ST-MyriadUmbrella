@@ -1,9 +1,5 @@
-// 主窗口按浏览器可视视口定位，TT 移动端的系统避让由宿主提供。
-export function readPanelViewport(win = globalThis.window) {
-  const visual = win.visualViewport;
-  return { left: Number(visual?.offsetLeft) || 0, top: Number(visual?.offsetTop) || 0,
-    width: Math.max(0, Number(visual?.width) || win.innerWidth), height: Math.max(0, Number(visual?.height) || win.innerHeight) };
-}
+import { readPanelViewport } from './viewport.js';
+export { readPanelViewport };
 
 export function isCompactHome(win = globalThis.window) {
   return win.__TAURITAVERN_HOST__?.kind === 'mobile' || win.innerWidth <= 640;

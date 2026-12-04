@@ -188,8 +188,7 @@ export function installDropdownBeautify(mode) {
     // 单纯的新增/删除选项不触发迁移——失效的固定记录原样保留，选项重新出现时自动恢复固定。
     const PIN_RENAME_TTL = 5000;     // 增删记录保留时长，需覆盖改名两步之间的间隔
     const PIN_RENAME_DEBOUNCE = 300; // 合并改名产生的多次 DOM 变动
-    const pinRenameTrackers = new WeakMap();
-    const pinRenameDisposers = [];
+    const pinRenameTrackers = new Map();
 
     // 选项的“身份键”：文本在同一 select 内唯一，整体重建时 value 会按位置重新分配，
     // 所以判断“是否只是重建出来的老选项”只能用身份键，不能带纯 value（会撞车）。
@@ -229,10 +228,10 @@ export function installDropdownBeautify(mode) {
             tracker.timer = setTimeout(() => reconcilePinRename(selectEl, tracker), PIN_RENAME_DEBOUNCE);
         });
         observer.observe(selectEl, { childList: true, subtree: true });
-        pinRenameTrackers.set(selectEl, tracker);
-        pinRenameDisposers.push(() => {
+        pinRenameTrackers.set(selectEl, () => {
             observer.disconnect();
-            if (tracker.timer) clearTimeout(tracker.timer);
+            clearTimeout(tracker.timer);
+            pinRenameTrackers.delete(selectEl);
         });
     }
 
@@ -279,6 +278,7 @@ export function installDropdownBeautify(mode) {
     }
 
     function scanPinRenameTrackers() {
+        for (const [select, dispose] of pinRenameTrackers) if (!select.isConnected) dispose();
         targetDoc().querySelectorAll('#themes, #settings_preset_openai, #WIMultiSelector .range-block-range select').forEach(sel => {
             if (isPinEnabled(sel)) ensurePinRenameTracker(sel);
         });
@@ -506,9 +506,7 @@ export function installDropdownBeautify(mode) {
         });
     }
 
-    // --- 3.6 隐藏与本脚本竞争"世界书全局多选框"的另外两个 UI ---
-    // ST 原生（桌面端）的 select2 容器、ST-BaiBai-Tools 的 bai-bai-wi-global-selector 显示框。
-    // CSS 规则（customStyles 末尾）是主保险，这里再做一层内联兜底，两者都指向同一位置。
+    // --- 3.6 接管世界书全局多选框 ---
     function replaceSelect2Display(hiddenSelect) {
         if (replacedSelect2Displays.has(hiddenSelect)) return;
 
@@ -526,8 +524,6 @@ export function installDropdownBeautify(mode) {
         } else {
             parentDiv.insertBefore(displayEl, hiddenSelect.nextSibling);
         }
-        // BaiBai 扩展可能已经/稍后会在这里插入自己的显示框，一并隐藏
-
         const state = { displayEl, select2Span: isSelect2 ? select2Span : null };
         replacedSelect2Displays.set(hiddenSelect, state);
 
@@ -1356,8 +1352,7 @@ export function installDropdownBeautify(mode) {
         parentWin[INSTANCE_FLAG] = () => {
             disposers.forEach(fn => { try { fn(); } catch (e) { } });
             disposers = [];
-            pinRenameDisposers.forEach(fn => { try { fn(); } catch (e) { } });
-            pinRenameDisposers.length = 0;
+            for (const dispose of pinRenameTrackers.values()) dispose();
             try { closeDropdown(); } catch (e) { }
             for (const state of replacedSelect2Displays.values()) state.dispose();
             targetDoc().body.classList.remove('st-tools-dropdown-dark', 'st-tools-dropdown-st');
@@ -1490,15 +1485,13 @@ export function installDropdownBeautify(mode) {
         }
 
         function scanAndReplaceSelect2Displays() {
+            for (const [select, state] of replacedSelect2Displays) if (!select.isConnected) state.dispose();
             const targetMultiSelects = targetDoc().querySelectorAll('#WIMultiSelector .range-block-range select[multiple]');
             targetMultiSelects.forEach(sel => {
                 const parentDiv = sel.parentElement;
                 if (!parentDiv) return;
-                if (parentDiv.querySelector(':scope > .gr-select2-display')) {
-                    // 已接管也不能直接返回：ST 可能在脚本运行后才初始化 select2（新 span 没有内联
-                    // display:none）、BaiBai 扩展也可能在之后才插入/恢复自己的显示框，这里重新隐藏一遍
-                                return;
-                }
+                // 已接管的容器由 :has() 样式持续隐藏后来插入的 select2 和 BaiBai 显示框。
+                if (parentDiv.querySelector(':scope > .gr-select2-display')) return;
                 if (replacedSelect2Displays.has(sel)) return;
                 replaceSelect2Display(sel);
             });
@@ -1508,11 +1501,16 @@ export function installDropdownBeautify(mode) {
         scanAndReplaceSelect2Displays();
 
         let scanTimer;
+        const hasSelect = node => node.nodeType === 1 && (node.tagName === 'SELECT'
+            || (node.childElementCount && node.querySelector('select')));
         const select2DisplayObserver = new MutationObserver(records => {
             // The theme, preset and world-info selectors are outside chat.
-            if (records.every(record => record.target.closest?.('#chat'))) return;
-            clearTimeout(scanTimer);
-            scanTimer = setTimeout(scanAndReplaceSelect2Displays, 500);
+            if (scanTimer || !records.some(record => !record.target.closest?.('#chat')
+                && ([...record.addedNodes].some(hasSelect) || [...record.removedNodes].some(hasSelect)))) return;
+            scanTimer = setTimeout(() => {
+                scanTimer = null;
+                scanAndReplaceSelect2Displays();
+            }, 500);
         });
         select2DisplayObserver.observe(targetDoc().body, { childList: true, subtree: true });
         disposers.push(() => { select2DisplayObserver.disconnect(); clearTimeout(scanTimer); });

@@ -4,17 +4,20 @@ export function cardName(card) {
     return String(card.data?.name ?? card.name ?? '未命名角色');
 }
 
+function alternateGreetings(card) {
+    const values = card.data?.alternate_greetings ?? card.alternate_greetings;
+    return Array.isArray(values) ? values : [];
+}
+
 export function getGreetings(card) {
     const first = card.data?.first_mes ?? card.first_mes;
-    const alternate = card.data?.alternate_greetings ?? card.alternate_greetings ?? [];
-    return [first, ...alternate].filter(text => typeof text === 'string' && text.trim());
+    return [first, ...alternateGreetings(card)].filter(text => typeof text === 'string' && text.trim());
 }
 
 export function greetingCount(card) {
     if (card.shallow) return null;
     const first = card.data?.first_mes ?? card.first_mes;
-    const alternate = card.data?.alternate_greetings ?? card.alternate_greetings ?? [];
-    return Number(typeof first === 'string' && !!first.trim()) + alternate.reduce((n, text) => n + Number(typeof text === 'string' && !!text.trim()), 0);
+    return Number(typeof first === 'string' && !!first.trim()) + alternateGreetings(card).reduce((n, text) => n + Number(typeof text === 'string' && !!text.trim()), 0);
 }
 
 export async function readCharacter(avatar, context = getHost(), fetcher = globalThis.fetch) {

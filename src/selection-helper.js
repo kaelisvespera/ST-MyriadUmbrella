@@ -4,6 +4,7 @@
 import { readConfig, writeConfig } from './config.js';
 import { getHost, saveEditedMessage as saveHostMessage } from './host.js';
 import { isDockedTarget } from './dock-targets.js';
+import { readChatViewport, readPanelViewport as viewport } from './viewport.js';
 
   function locateLocal(source, shown, from, to, previewOnly = false) {
     function unique(text, part) {
@@ -202,7 +203,7 @@ export function installSelectionHelper() {
     #qjs-selection-toolbar,#qjs-selection-float,#qjs-selection-confirm,#qjs-selection-notice{box-sizing:border-box;letter-spacing:0;font-family:system-ui,sans-serif;color:var(--SmartThemeBodyColor,#eee)}
     #qjs-selection-toolbar[hidden],#qjs-selection-toolbar button[hidden],#qjs-selection-float[hidden],#qjs-selection-confirm[hidden],#qjs-selection-notice[hidden],#qjs-selection-panel[hidden],#qjs-selection-panel [hidden]{display:none!important}
     #qjs-selection-toolbar,#qjs-selection-float{position:fixed;z-index:2147483000;background:#252525e0;background:rgb(from var(--SmartThemeBlurTintColor,#252525) r g b / .88);border:1px solid var(--SmartThemeBorderColor,#777);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);box-shadow:none;user-select:none;-webkit-user-select:none}
-    #qjs-selection-toolbar{display:flex;border-radius:6px;padding:0;gap:4px}
+    #qjs-selection-toolbar{display:flex;width:max-content;max-width:calc(100% - 16px);border-radius:6px;padding:0;gap:4px}
     #qjs-selection-toolbar button,#qjs-selection-float{box-sizing:border-box;min-width:0;min-height:0;margin:0;width:30px;height:30px;padding:0;display:grid;place-items:center;cursor:pointer;color:inherit;font-size:15px;line-height:1;box-shadow:none;text-shadow:none}
     #qjs-selection-toolbar button{border:0;border-radius:4px;background:transparent;touch-action:manipulation}
     #qjs-selection-toolbar button:hover,#qjs-selection-float:hover{background:color-mix(in srgb,currentColor 10%,transparent)}
@@ -527,10 +528,6 @@ export function installSelectionHelper() {
     notice.textContent = text; notice.hidden = false; layoutOverlays();
     host.clearTimeout(noticeTimer);
     noticeTimer = host.setTimeout(() => { notice.hidden = true; }, 6000);
-  }
-  function viewport() {
-    const v = host.visualViewport;
-    return { left: v?.offsetLeft || 0, top: v?.offsetTop || 0, width: v?.width || host.innerWidth, height: v?.height || host.innerHeight };
   }
   function position(el, point) { el.style.left = `${point.x}px`; el.style.top = `${point.y}px`; }
   let inlineVisibilityTimer = 0, inlineSettleUntil = 0;
@@ -873,10 +870,9 @@ export function installSelectionHelper() {
   function visibleFloor() {
     const chat = doc.querySelector('#chat');
     if (!chat) return null;
-    const v = viewport(), bounds = chat.getBoundingClientRect();
-    const top = Math.max(v.top, bounds.top), bottom = Math.min(v.top + v.height, bounds.bottom);
-    const left = Math.max(v.left, bounds.left), right = Math.min(v.left + v.width, bounds.right);
-    if (bottom <= top || right <= left) return null;
+    const { left, top, width, height } = readChatViewport(chat);
+    if (!width || !height) return null;
+    const bottom = top + height, right = left + width;
     const middle = (top + bottom) / 2;
     function targetFor(row) {
       if (!row || !chat.contains(row) || row.querySelector('.edit_textarea,#curEditTextarea,.reasoning_edit_textarea')) return null;
@@ -905,9 +901,8 @@ export function installSelectionHelper() {
     const target = visibleFloor();
     if (!target) return null;
     const row = target.area.closest('.mes[mesid]'), rect = row.getBoundingClientRect();
-    const chat = doc.querySelector('#chat').getBoundingClientRect(), v = viewport();
-    const y = Math.max(rect.top, Math.min(rect.bottom,
-      (Math.max(chat.top, v.top) + Math.min(chat.bottom, v.top + v.height)) / 2));
+    const chat = readChatViewport(row.closest('#chat'));
+    const y = Math.max(rect.top, Math.min(rect.bottom, chat.top + chat.height / 2));
     const containers = [];
     for (let element = row.parentElement; element; element = element.parentElement) {
       if (element === doc.scrollingElement || /(auto|scroll)/.test(host.getComputedStyle(element).overflowY)) {
@@ -922,7 +917,7 @@ export function installSelectionHelper() {
       const range = doc.createRange(); range.selectNodeContents(node);
       if (!range.getClientRects().length) continue;
       const bounds = range.getBoundingClientRect();
-      if (bounds.bottom < Math.max(chat.top, v.top) || bounds.top > Math.min(chat.bottom, v.top + v.height)) continue;
+      if (bounds.bottom < chat.top || bounds.top > chat.top + chat.height) continue;
       // Find a character near the reading line even in a single long raw text node.
       let low = 0, high = node.length - 1;
       while (low < high) {
@@ -973,6 +968,7 @@ export function installSelectionHelper() {
     }
   }
   function setEyeState(button, isRaw, draggable = false) {
+    if (button.getAttribute('aria-pressed') === String(isRaw)) return;
     button.title = (isRaw ? '当前为原文，恢复正常显示' : '当前为正常显示，查看原文') + (draggable ? '（可拖动）' : '');
     button.setAttribute('aria-label', button.title); button.setAttribute('aria-pressed', String(isRaw));
     button.firstElementChild.className = `fa-solid ${isRaw ? 'fa-eye-slash' : 'fa-eye'}`;
@@ -982,12 +978,26 @@ export function installSelectionHelper() {
     pending = null; overlay.hidden = true; accept.disabled = cancel.disabled = false; schedule();
   }
   function reset() { cancelInlineEdit(); restoreRaw(); clearSelection(); pending = null; overlay.hidden = panel.hidden = true; panelMode = null; toolbar.hidden = floating.hidden = true; schedule(); }
-  let avoidanceTimer = 0;
-  function placeToolbar(preferred, v, element = toolbar, selectedRects = []) {
+  // Layout can change after selection, for example when an inline image loads.
+  // Watch the active message and overlay only while they can affect placement.
+  const selectionLayout = new ResizeObserver(schedule);
+  let watchedArea = null, watchedOverlay = null;
+  function watchPlacement(area, overlay) {
+    if (area === watchedArea && overlay === watchedOverlay) return;
+    selectionLayout.disconnect();
+    watchedArea = area; watchedOverlay = overlay;
+    if (!area) return;
+    selectionLayout.observe(area);
+    const chat = area.closest('#chat');
+    if (chat) selectionLayout.observe(chat);
+    selectionLayout.observe(overlay);
+  }
+  function placeToolbar(preferred, v, element, selectedRects = [], alternateY = null) {
     const bounds = element.getBoundingClientRect(), width = bounds.width, height = bounds.height;
     const origin = clampPoint(preferred.x, preferred.y, width, height, v);
     const obstacles = new Map(), seen = new Set(), queue = [origin];
-    const inspected = new Map();
+    if (alternateY !== null) queue.push(clampPoint(origin.x, alternateY, width, height, v));
+    const inspected = new Set();
     selectedRects.forEach((rect, index) => obstacles.set(index, rect));
     const dock = doc.getElementById('st-tools-dock')?.shadowRoot;
     for (const control of dock?.querySelectorAll('.hub,.list') || []) {
@@ -997,29 +1007,22 @@ export function installSelectionHelper() {
     const overlap = (p, r) => Math.max(0, Math.min(p.x + width + 6, r.right) - Math.max(p.x - 6, r.left)) *
       Math.max(0, Math.min(p.y + height + 6, r.bottom) - Math.max(p.y - 6, r.top));
     let best = origin, bestArea = Infinity;
-    // Hit-test only candidate button locations, never traverse chat text or
-    // observe the message subtree. Stacked elements are included in the scan.
+    // Look through our own overlay to the first surface the user could touch.
+    // A wallpaper or the transparent parent of a floating button is not a control.
     for (let attempts = 0; queue.length && attempts < 48; attempts++) {
       queue.sort((a, b) => Math.hypot(a.x - origin.x, a.y - origin.y) - Math.hypot(b.x - origin.x, b.y - origin.y));
       const point = queue.shift(), key = `${point.x},${point.y}`;
       if (seen.has(key)) continue;
       seen.add(key);
       for (const dx of [1, width / 2, width - 1]) for (const dy of [1, height / 2, height - 1]) {
-        for (const hit of doc.elementsFromPoint(point.x + dx, point.y + dy)) {
-          if (hit.closest('#qjs-selection-toolbar,#qjs-selection-float,#qjs-selection-confirm,#qjs-selection-notice,#qjs-selection-panel')) continue;
-          for (let el = hit; el && el !== doc.body && el !== doc.documentElement; el = el.parentElement) {
-            // The selected message's layout ancestors are not floating controls.
-            if (picked?.area && el.contains(picked.area)) continue;
-            if (inspected.has(el)) { if (inspected.get(el)) break; continue; }
-            const css = host.getComputedStyle(el);
-            const positioned = /^(fixed|absolute|sticky)$/.test(css.position);
-            inspected.set(el, positioned);
-            if (!positioned) continue;
-            const r = el.getBoundingClientRect();
-            if (css.visibility !== 'hidden' && Number(css.opacity) !== 0 && r.width && r.height &&
-                r.width * r.height < v.width * v.height * .8) obstacles.set(el, r);
-            break;
-          }
+        const hit = doc.elementsFromPoint(point.x + dx, point.y + dy)
+          .find(el => !el.closest('#qjs-selection-toolbar,#qjs-selection-float,#qjs-selection-confirm,#qjs-selection-notice,#qjs-selection-panel'));
+        if (!hit || inspected.has(hit)) continue;
+        inspected.add(hit);
+        const control = hit.closest('button,a[href],input,select,textarea,summary,iframe,[role="button"],.interactable')
+          || (host.getComputedStyle(hit).cursor === 'pointer' ? hit : null);
+        if (control && !control.contains(picked?.area) && !obstacles.has(control)) {
+          obstacles.set(control, control.getBoundingClientRect());
         }
       }
       let area = 0;
@@ -1028,8 +1031,10 @@ export function installSelectionHelper() {
       if (!area) { best = point; break; }
       for (const r of obstacles.values()) {
         if (!overlap(point, r)) continue;
-        for (const p of [{ x: point.x, y: r.top - height - 8 }, { x: point.x, y: r.bottom + 8 },
-          { x: r.left - width - 8, y: point.y }, { x: r.right + 8, y: point.y }]) {
+        const offsets = [{ x: r.left - width - 8, y: point.y }, { x: r.right + 8, y: point.y }];
+        // The four action buttons stay on one of the two rows next to the text.
+        if (element !== toolbar) offsets.push({ x: point.x, y: r.top - height - 8 }, { x: point.x, y: r.bottom + 8 });
+        for (const p of offsets) {
           const candidate = clampPoint(p.x, p.y, width, height, v);
           if (!seen.has(`${candidate.x},${candidate.y}`)) queue.push(candidate);
         }
@@ -1038,7 +1043,7 @@ export function installSelectionHelper() {
     position(element, best);
   }
   function update() {
-    frame = 0; host.clearTimeout(avoidanceTimer); avoidanceTimer = 0; if (disposed) return;
+    frame = 0; if (disposed) return;
     try {
       trash.hidden = !config.deleteEnabled; replace.hidden = !config.replaceEnabled; pencil.hidden = !config.editEnabled;
       eye.hidden = config.persistentEye;
@@ -1062,29 +1067,39 @@ export function installSelectionHelper() {
       if (inlineEdit || pending || !panel.hidden || !notice.hidden) layoutOverlays();
       if (inlineEdit || blocked() || pending || !panel.hidden || doc.querySelector('dialog[open]')) {
         toolbar.hidden = floating.hidden = true;
-        if (panelMode === 'replace' && !busy) avoidanceTimer = host.setTimeout(schedule, 350);
+        if (panelMode === 'replace' && !busy && pending?.area.isConnected) watchPlacement(pending.area, panel);
+        else watchPlacement(null, null);
         return;
       }
       picked = readSelection();
       toolbar.hidden = !picked || (eye.hidden && trash.hidden && replace.hidden && pencil.hidden);
+      if (toolbar.hidden) watchPlacement(null, null);
+      else watchPlacement(picked.area, toolbar);
       const s = host.getSelection();
       const hasSelection = s && !s.isCollapsed && s.rangeCount > 0;
       const target = config.persistentEye && !raw ? picked ?? visibleFloor() : null;
       floating.hidden = config.persistentEye ? !raw && !target : !raw || !!hasSelection;
       if (!floating.hidden) setEyeState(floating, !!raw, true);
-      if (picked) {
+      if (picked && !toolbar.hidden) {
         const isRaw = rawViews.get(picked.id)?.preview === picked.area;
         setEyeState(eye, isRaw);
-        const tail = picked.range.cloneRange(); tail.collapse(false);
-        let rect = tail.getBoundingClientRect();
-        if (!rect.height) { const rects = picked.range.getClientRects(); rect = rects[rects.length - 1]; }
-        if (!rect) toolbar.hidden = true;
-        const v = viewport();
-        if (rect && (rect.bottom < v.top || rect.top > v.top + v.height)) toolbar.hidden = true;
-        if (!toolbar.hidden && rect) {
-        const height = toolbar.getBoundingClientRect().height;
-        const y = rect.bottom + 22 + height + 8 > v.top + v.height ? rect.top - height - 16 : rect.bottom + 22;
-        placeToolbar({ x: rect.right + 12, y }, v);
+        const range = picked.range, backwards = s.focusNode === range.startContainer && s.focusOffset === range.startOffset;
+        const focus = range.cloneRange(); focus.collapse(backwards);
+        let rect = focus.getBoundingClientRect();
+        if (!rect.height) {
+          const rects = range.getClientRects();
+          rect = rects[backwards ? 0 : rects.length - 1];
+        }
+        const v = readChatViewport(picked.area.closest('#chat')), bottom = v.top + v.height;
+        if (!rect || !v.height || !v.width || rect.bottom <= v.top || rect.top >= bottom ||
+            rect.right < v.left || rect.left > v.left + v.width) toolbar.hidden = true;
+        else {
+          const height = toolbar.getBoundingClientRect().height;
+          const below = rect.bottom + 22, above = rect.top - height - 16;
+          const belowFits = below + height + 8 <= bottom, aboveFits = above >= v.top + 8;
+          const useAbove = aboveFits && (backwards || !belowFits);
+          const alternateY = aboveFits && belowFits ? (useAbove ? below : above) : null;
+          placeToolbar({ x: rect.right + 12, y: useAbove ? above : below }, v, toolbar, [], alternateY);
         }
       }
       if (!floating.hidden && !floatingManagedExternally()) {
@@ -1094,9 +1109,6 @@ export function installSelectionHelper() {
         position(floating, floatPosition);
       }
     } catch (e) { toolbar.hidden = floating.hidden = true; console.warn('[千机伞·选中文字助手]', e); }
-    // Other plugins may create or move their controls after selectionchange.
-    // Recheck geometry only while our toolbar is visible.
-    if (!toolbar.hidden && !disposed) avoidanceTimer = host.setTimeout(schedule, 350);
   }
   function schedule() { if (!frame && !disposed) frame = host.requestAnimationFrame(update); }
   // Prevent toolbar pointer focus from collapsing the native text selection.
@@ -1268,7 +1280,11 @@ export function installSelectionHelper() {
     schedule();
   });
   listen(doc, 'selectionchange', () => { protectEndpoints(); schedule(); });
-  listen(doc, 'scroll', schedule, { capture: true, passive: true });
+  function scheduleVisibleUi() {
+    if (picked || raw || inlineEdit || pending || panelMode || config.persistentEye || !notice.hidden) schedule();
+  }
+  listen(doc, 'scroll', scheduleVisibleUi, { capture: true, passive: true });
+  listen(doc, 'load', e => { if (watchedArea && e.target.closest?.('#chat')) schedule(); }, true);
   listen(doc, 'scroll', () => {
     if (inlineEdit && Date.now() < inlineSettleUntil && !inlineVisibilityTimer) checkInlineViewport();
   }, { capture: true, passive: true });
@@ -1307,7 +1323,8 @@ export function installSelectionHelper() {
     disposed = true;
     cancelInlineEdit();
     restoreRaw(); off.forEach(fn => { try { fn(); } catch {} }); nodes.forEach(el => el.remove());
-    host.cancelAnimationFrame(frame); host.clearTimeout(noticeTimer); host.clearTimeout(avoidanceTimer);
+    selectionLayout.disconnect();
+    host.cancelAnimationFrame(frame); host.clearTimeout(noticeTimer);
   }
   cleanup.openSettings = () => {
     if (busy) return;

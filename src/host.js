@@ -8,6 +8,30 @@ export function notify(message, type = 'info') {
     globalThis.toastr?.[type]?.(message, '千机伞');
 }
 
+// TT can disable an extension before reloading. Release only names still
+// owned by this registration, including aliases shared with other extensions.
+export function installSlashCommands(context, definitions) {
+    const parser = context.SlashCommandParser, type = context.SlashCommand;
+    if (!parser?.addCommandObject || !type?.fromProps) return () => {};
+    let active = true;
+    const registrations = [];
+    for (const { callback, ...props } of definitions) {
+        const command = type.fromProps({ ...props, callback: (...args) => active ? callback(...args) : '' });
+        for (const name of [command.name, ...(command.aliases ?? [])]) {
+            registrations.push({ name, command, previous: parser.commands?.[name] });
+        }
+        parser.addCommandObject(command);
+    }
+    return () => {
+        active = false;
+        for (const { name, command, previous } of registrations) {
+            if (parser.commands?.[name] !== command) continue;
+            if (previous) parser.commands[name] = previous;
+            else delete parser.commands[name];
+        }
+    };
+}
+
 export function triggerRegenerate(documentRef = document) {
     const action = documentRef.getElementById('option_regenerate');
     if (!action) throw new Error('未找到重新生成入口，请先打开一个聊天。');

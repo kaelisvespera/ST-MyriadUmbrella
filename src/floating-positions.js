@@ -1,14 +1,13 @@
 import { NATIVE_DOCK_EVENT, REQUEST_BADGE } from './dock-compat.js';
+import { readPanelViewport } from './viewport.js';
 import { findTarget, fingerprint, floatingTarget, isDockedTarget, mayChangeFloatingTarget, targetKey } from './dock-targets.js';
 
 const POSITION_KEY = 'st-tavern-tools-floating-positions';
 const MIN_DRAG = 5;
 
 function viewport() {
-    const view = window.visualViewport;
-    const left = view?.offsetLeft ?? 0;
-    const top = view?.offsetTop ?? 0;
-    return { left, top, right: left + (view?.width ?? innerWidth), bottom: top + (view?.height ?? innerHeight) };
+    const { left, top, width, height } = readPanelViewport();
+    return { left, top, right: left + width, bottom: top + height };
 }
 
 function resolve(value) {

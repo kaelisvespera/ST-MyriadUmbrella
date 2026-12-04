@@ -106,9 +106,8 @@ export function installTimeFormat(initial, root = document.getElementById('chat'
         if (!el.matches(selector) || !root.contains(el)) return;
         const row = el.closest('.mes[mesid]');
         const message = host()?.chat?.[Number(row.getAttribute('mesid'))];
-        const native = row.getAttribute('timestamp') ?? el.textContent;
         const old = originals.get(el);
-        const original = el.textContent === old?.output && native === old.native ? old.text : native;
+        const original = row.getAttribute('timestamp') ?? (old && el.textContent === old.output ? old.text : el.textContent);
         let result = '';
         // A blank native timestamp represents a message without a valid date.
         if (original && message?.send_date != null && parse) {
@@ -118,7 +117,7 @@ export function installTimeFormat(initial, root = document.getElementById('chat'
             } catch {}
         }
         const output = result || original;
-        originals.set(el, { native, text: original, output });
+        originals.set(el, { text: original, output });
         if (el.textContent !== output) el.textContent = output;
         el.classList.toggle('st-tools-formatted-time', !!result);
     }

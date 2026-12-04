@@ -14,7 +14,7 @@ export function installRecentChatGroups() {
     function scan(lists) {
         for (const list of mounted.keys()) if (!list.isConnected) mounted.delete(list);
         for (const list of lists) {
-            if (!chat.contains(list)) continue;
+            if (!chat.contains(list) || list.closest('.mes[is_system="false"]')) continue;
             if (mounted.has(list)) continue;
             const rows = Array.from(list.children).filter(el => el.matches('.recentChat'));
             const groups = new Map();
@@ -86,10 +86,13 @@ export function installRecentChatGroups() {
     const observer = new MutationObserver(records => {
         const lists = new Set();
         for (const record of records) {
+            // The welcome panel is outside regular TT messages; streamed markup
+            // can contain arbitrary nested elements with the same class names.
+            if (record.target.closest('.mes[is_system="false"]')) continue;
             const list = record.target.closest('.recentChatList');
             if (list) { if (!mounted.has(list)) lists.add(list); continue; }
             for (const node of record.addedNodes) {
-                if (node.nodeType !== 1) continue;
+                if (node.nodeType !== 1 || node.matches('.mes[is_system="false"]')) continue;
                 if (node.matches('.recentChatList')) lists.add(node);
                 else if (node.childElementCount) node.querySelectorAll('.recentChatList').forEach(el => lists.add(el));
             }

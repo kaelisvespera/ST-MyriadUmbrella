@@ -4,7 +4,7 @@
  const pending=new Map();let nextId=0,state={},cards=[],cardsSourceKey='',cardsLoaded=false,currentView='home',editDirty=false,currentDetail=null,coverObserver=null;
  const names={ink:'墨伞',stone:'白鳥',moss:'青伞',bluebird:'蓝翼',redbird:'剪纸'};
  let updateActionBusy=false,updateOperation='',updateNotice=false,homeStatusStarted=false;
- let statusRequest=null;
+ let statusRequest=null, cardRequest=null;
  let themeList={open:false,ready:false,options:[]},themeRead=0;
  const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
  const systemTheme=window.matchMedia('(prefers-color-scheme: dark)');
@@ -102,7 +102,7 @@ SOFTWARE.
   if(get('bn-connection-dialog').open){closeEdit();return true;}
   if(!get('bn-card-detail').hidden){closeDetail();return true;}
   if(currentView!=='home'){showView('home');return true;}return false;
- },updateChanged(value){state.appUpdate=value;updateActionBusy=false;renderUpdate();},stateChanged(value){if(value.browserOpen===false&&state.browserOpen===true){cards=[];cardsLoaded=false;cardsSourceKey='';get('bn-cards').replaceChildren();themeRead++;themeList={open:false,ready:false,options:[]};}state={...state,...value};render();},setVisible(visible){state.hostVisible=visible;root.dataset.hostVisible=visible&&!state.overlayOnly?'true':'false';ensureHomeStatus();updateLoadingPreview();bainiaoRainGlass.sync();if(visible&&window.BainiaoApp.ready&&!state.overlayOnly)refreshThemes();},themesReady(){if(currentView==='home'&&state.hostVisible!==false&&!state.overlayOnly)refreshThemes();},presentUpdate(overlayOnly,notice){setUpdateMode(overlayOnly);if(!get('bn-update-dialog').open){updateNotice=notice;openUpdate();}},endUpdatePresentation(){get('bn-update-dialog').close();setUpdateMode(false);}};
+ },updateChanged(value){state.appUpdate=value;updateActionBusy=false;renderUpdate();},stateChanged(value){const previousKey=cardSourceKey(),closed=value.browserOpen===false&&state.browserOpen===true;state={...state,...value};if(closed||previousKey!==cardSourceKey())resetCards();if(closed){themeRead++;themeList={open:false,ready:false,options:[]};}render();},setVisible(visible){state.hostVisible=visible;root.dataset.hostVisible=visible&&!state.overlayOnly?'true':'false';ensureHomeStatus();updateLoadingPreview();bainiaoRainGlass.sync();if(visible&&window.BainiaoApp.ready&&!state.overlayOnly)refreshThemes();},themesReady(){if(currentView==='home'&&state.hostVisible!==false&&!state.overlayOnly)refreshThemes();},presentUpdate(overlayOnly,notice){setUpdateMode(overlayOnly);if(!get('bn-update-dialog').open){updateNotice=notice;openUpdate();}},endUpdatePresentation(){get('bn-update-dialog').close();setUpdateMode(false);}};
  function ensureHomeStatus(){
   if(!homeStatusStarted&&window.BainiaoApp.ready&&!state.overlayOnly&&state.hostVisible!==false&&state.url){homeStatusStarted=true;act(refreshStatus)();}
  }
@@ -218,12 +218,12 @@ SOFTWARE.
  get('bn-connection-form').onsubmit=act(async event=>{
   event.preventDefault();const url=get('bn-edit-url').value.trim();
   try{const parsed=new URL(url);if(!['http:','https:'].includes(parsed.protocol)||!parsed.hostname||parsed.username||parsed.password)throw Error();}catch{throw new Error('请填写完整的 http:// 或 https:// 酒馆地址。');}
-  const saved=await request('saveConnection',{url,username:get('bn-username').value,password:get('bn-password').value});state={...state,...saved};cards=[];cardsLoaded=false;cardsSourceKey='';get('bn-cards').replaceChildren();editDirty=false;render();closeEdit();resetStatus();feedback('连接已保存');act(refreshStatus)();
+  const saved=await request('saveConnection',{url,username:get('bn-username').value,password:get('bn-password').value});state={...state,...saved};resetCards();editDirty=false;render();closeEdit();resetStatus();feedback('连接已保存');act(refreshStatus)();
  });
- async function connectionAction(operation){const value=await request('connectionAction',{operation});state={...state,...value};if(operation==='logout'||operation==='delete'){cards=[];cardsLoaded=false;cardsSourceKey='';get('bn-cards').replaceChildren();}editDirty=false;render();fillEdit();get('bn-connection-error').hidden=true;resetStatus();if(operation==='delete'){closeEdit();feedback('本机链接已删除');}else if(operation==='logout')feedback('已退出酒馆登录');else feedback('网页缓存已清空');}
+ async function connectionAction(operation){const value=await request('connectionAction',{operation});state={...state,...value};if(operation==='logout'||operation==='delete'){resetCards();}editDirty=false;render();fillEdit();get('bn-connection-error').hidden=true;resetStatus();if(operation==='delete'){closeEdit();feedback('本机链接已删除');}else if(operation==='logout')feedback('已退出酒馆登录');else feedback('网页缓存已清空');}
  get('bn-logout').onclick=act(()=>connectionAction('logout'));get('bn-delete-connection').onclick=act(()=>connectionAction('delete'));get('bn-clear-cache').onclick=act(async()=>{await request('connectionAction',{operation:'cache'});get('bn-connection-error').textContent='网页缓存已清空，登录保留。';get('bn-connection-error').hidden=false;});
  async function saveHomeAddress(){if(!state.url){openEdit();return false;}await request('saveAddress',{url:get('bn-url').value});return true;}
- get('bn-enter').onclick=act(async()=>{if(await saveHomeAddress()){const value=await request('enter');state={...state,...value};render();}});get('bn-close-browser').onclick=act(async()=>{const button=get('bn-close-browser');if(button.dataset.busy==='true'||button.disabled)return;button.dataset.busy='true';render();try{const value=await request('closeBrowser');state={...state,...value};cards=[];cardsLoaded=false;cardsSourceKey='';get('bn-cards').replaceChildren();feedback('酒馆页面已关闭');}finally{delete button.dataset.busy;render();}});
+ get('bn-enter').onclick=act(async()=>{if(await saveHomeAddress()){const value=await request('enter');state={...state,...value};render();}});get('bn-close-browser').onclick=act(async()=>{const button=get('bn-close-browser');if(button.dataset.busy==='true'||button.disabled)return;button.dataset.busy='true';render();try{const value=await request('closeBrowser');state={...state,...value};resetCards();feedback('酒馆页面已关闭');}finally{delete button.dataset.busy;render();}});
  const pluginIdentity=plugin=>String(plugin.id||plugin.packageName||'').toLowerCase();
  function renderPlugins(value){
   const health=value.health,healthId=String(health?.plugin?.id||'st-bainiaodata').toLowerCase();const plugins=Array.isArray(value.plugins)?value.plugins:[];
@@ -303,7 +303,37 @@ SOFTWARE.
   for(const card of filtered){const button=document.createElement('button');button.type='button';button.className='bn-card';button.dataset.card=card.avatar;const image=document.createElement('img');image.alt='';image.loading='lazy';image.dataset.coverSrc='https://bainiao.local/cover?avatar='+encodeURIComponent(card.avatar);const title=document.createElement('strong');title.textContent=card.name||'未命名';button.append(image,title);button.onclick=()=>openDetail(card,button);container.append(button);}observeUnloadedCovers();
  }
  function cardSourceKey(){return [state.url||'',state.username||'',state.password||''].join('\u0000');}
- async function loadCards(force=false){if(!state.url){openEdit();return;}const key=cardSourceKey();if(!force&&cardsLoaded&&cardsSourceKey===key){get('bn-card-search').disabled=false;observeUnloadedCovers();return;}cards=[];cardsLoaded=false;cardsSourceKey='';get('bn-card-search').disabled=true;get('bn-library-status').textContent='正在读取角色卡…';get('bn-cards').replaceChildren();try{const loaded=await request('characters');if(!Array.isArray(loaded))throw new Error('无法读取角色卡列表，请先进入酒馆检查登录后重试。');cards=loaded;cardsLoaded=true;cardsSourceKey=key;get('bn-card-search').disabled=false;renderCards();}catch(error){get('bn-library-status').textContent=error.message;}}
+ function resetCards(){
+  cardRequest=null;clearCoverObserver();
+  if(currentDetail)closeDetail();
+  cards=[];cardsLoaded=false;cardsSourceKey='';
+  get('bn-cards').replaceChildren();
+ }
+ async function loadCards(force=false){
+  if(!state.url){openEdit();return;}
+  const key=cardSourceKey();
+  if(cardRequest&&cardRequest.key===key)return;
+  if(!force&&cardsLoaded&&cardsSourceKey===key){
+   get('bn-card-search').disabled=false;
+   if(get('bn-cards').childElementCount)observeUnloadedCovers();else renderCards();
+   return;
+  }
+  resetCards();
+  const current={key};cardRequest=current;
+  get('bn-card-search').disabled=true;
+  get('bn-library-status').textContent='正在读取角色卡…';
+  try{
+   const loaded=await request('characters');
+   if(cardRequest!==current||cardSourceKey()!==key)return;
+   if(!Array.isArray(loaded))throw new Error('无法读取角色卡列表，请先进入酒馆检查登录后重试。');
+   cards=loaded;cardsLoaded=true;cardsSourceKey=key;
+   if(currentView==='library'){get('bn-card-search').disabled=false;renderCards();}
+  }catch(error){
+   if(cardRequest===current&&cardSourceKey()===key&&currentView==='library')get('bn-library-status').textContent=error.message;
+  }finally{
+   if(cardRequest===current)cardRequest=null;
+  }
+ }
  get('bn-library-open').onclick=act(async()=>{if(!state.url){openEdit();return;}showView('library');await loadCards();});get('bn-library-refresh').onclick=act(()=>loadCards(true));
  get('bn-card-search').oninput=renderCards;get('bn-library-back').onclick=()=>showView('home');get('bn-detail-close').onclick=closeDetail;get('bn-card-detail').onclick=event=>{if(event.target===event.currentTarget)closeDetail();};
  get('bn-greeting-prev').onclick=()=>{if(currentDetail?.page>0){currentDetail.page--;showGreeting();}};get('bn-greeting-next').onclick=()=>{if(currentDetail&&currentDetail.page<currentDetail.greetings.length-1){currentDetail.page++;showGreeting();}};

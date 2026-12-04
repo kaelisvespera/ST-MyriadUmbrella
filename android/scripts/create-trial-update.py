@@ -25,12 +25,14 @@ def main():
     parser.add_argument('--tag')
     parser.add_argument('--output', type=Path, default=Path('qianjisan-trial-update.json'))
     args = parser.parse_args()
-    for tool in ('aapt2', 'apksigner'):
-        if not shutil.which(tool):
-            parser.error('请先将 Android SDK Build Tools 中的 aapt2 和 apksigner 加入 PATH。')
+    aapt2 = shutil.which('aapt2')
+    apksigner = shutil.which('apksigner')
+    if not aapt2 or not apksigner:
+        parser.error('请先将 Android SDK Build Tools 中的 aapt2 和 apksigner 加入 PATH。')
     if not args.apk.is_file():
         parser.error('找不到 APK。')
-    badging = subprocess.run(['aapt2', 'dump', 'badging', str(args.apk)], capture_output=True, text=True, check=True).stdout
+    badging = subprocess.run([aapt2, 'dump', 'badging', str(args.apk)], capture_output=True,
+                             encoding='utf-8', errors='replace', check=True).stdout
     package = re.search(r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badging)
     if not package or package[1] != PACKAGE:
         parser.error('APK 不是千机伞试用包。')
@@ -43,7 +45,9 @@ def main():
     tag = args.tag or f'apk-v{version}'
     if not tag.startswith('apk-v') or not re.fullmatch(r'[A-Za-z0-9._-]+', tag):
         parser.error('APK 标签必须以 apk-v 开头，并使用字母、数字、点或短横线。')
-    signed = subprocess.run(['apksigner', 'verify', '--print-certs', str(args.apk)], capture_output=True, text=True, check=True).stdout
+    # The Windows SDK ships apksigner.bat. Pass only the validated basename to it.
+    signed = subprocess.run([str(Path(apksigner).resolve()), 'verify', '--print-certs', name], cwd=args.apk.parent,
+                            capture_output=True, encoding='utf-8', errors='replace', check=True).stdout
     certificates = re.findall(r'certificate SHA-256 digest: ([0-9a-fA-F]+)', signed)
     if certificates != [CERTIFICATE]:
         parser.error('APK 证书与当前试用线不一致。')

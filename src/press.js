@@ -5,7 +5,7 @@ export function bindPressActions(button, { click, hold }) {
     let cancelled = false;
     const cancel = () => { clearTimeout(timer); gesture = null; };
     const down = event => {
-        if (button.disabled || event.button !== 0) return;
+        if (button.disabled || event.button !== 0 || event.isPrimary === false) return;
         cancel();
         held = false;
         cancelled = false;
@@ -18,15 +18,19 @@ export function bindPressActions(button, { click, hold }) {
         }, 500);
     };
     const move = event => {
-        if (gesture && Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 10) { cancelled = true; cancel(); }
+        if (gesture && gesture.id === event.pointerId && Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 10) { cancelled = true; cancel(); }
     };
     const activate = event => {
-        if (held || (cancelled && event.detail !== 0)) { held = false; cancelled = false; event.preventDefault(); return; }
+        const suppress = (held || cancelled) && event.detail !== 0;
+        held = false;
+        cancelled = false;
+        if (suppress) { event.preventDefault(); return; }
         if (!button.disabled) click();
     };
     const contextMenu = event => event.preventDefault();
-    const interrupt = () => { if (gesture) cancelled = true; cancel(); };
-    const listeners = { pointerdown: down, pointermove: move, pointerup: cancel, pointercancel: interrupt, lostpointercapture: interrupt, click: activate, contextmenu: contextMenu };
+    const up = event => { if (gesture && gesture.id === event.pointerId) cancel(); };
+    const interrupt = event => { if (gesture && gesture.id === event.pointerId) { cancelled = true; cancel(); } };
+    const listeners = { pointerdown: down, pointermove: move, pointerup: up, pointercancel: interrupt, lostpointercapture: interrupt, click: activate, contextmenu: contextMenu };
     for (const [name, handler] of Object.entries(listeners)) button.addEventListener(name, handler);
     return () => {
         cancel();

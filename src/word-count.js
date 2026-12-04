@@ -58,6 +58,11 @@ function openDB() {
             reject(request.error);
         };
         request.onsuccess = () => {
+            if (disposed) {
+                request.result.close();
+                reject(new Error('字数统计已关闭'));
+                return;
+            }
             dbInstance = request.result;
             resolve(dbInstance);
         };
@@ -75,9 +80,9 @@ function saveToIndexedDB(key, value) {
         return new Promise((resolve, reject) => {
             const transaction = db.transaction([DB_STORE], 'readwrite');
             const store = transaction.objectStore(DB_STORE);
-            const request = store.put({ key, value });
-            request.onsuccess = () => resolve();
-            request.onerror = () => reject(request.error);
+            transaction.oncomplete = () => resolve();
+            transaction.onabort = () => reject(transaction.error ?? new Error('IndexedDB 事务已中止'));
+            store.put({ key, value });
         });
     });
 }
@@ -146,54 +151,32 @@ function normalizeGlobalSettings(gs) {
     return result;
 }
 
-// 同步获取设置（使用缓存）
+function settingsFromRecord(record) {
+    return {
+        rules: Array.isArray(record?.rules) && record.rules.length ? record.rules.map(normalizeRule) : getDefaultRules(),
+        globalSettings: normalizeGlobalSettings(record?.globalSettings),
+    };
+}
+
 function getFreshSettings() {
-    // 优先使用内存缓存
-    if (cachedSettings) {
-        return cachedSettings;
-    }
-
-    let rules = getDefaultRules();
-    let globalSettings = getDefaultGlobalSettings();
-
-    // 尝试从 localStorage 读取（兼容旧数据）
+    if (cachedSettings) return cachedSettings;
     try {
-        const saved = parentWindow.localStorage.getItem(STORAGE_KEY);
-        if (saved) {
-            console.log('[字数统计] 从 localStorage 读取设置');
-            const parsed = JSON.parse(saved);
-            if (Array.isArray(parsed.rules) && parsed.rules.length > 0) {
-                rules = parsed.rules.map(normalizeRule);
-            }
-            if (parsed.globalSettings) {
-                globalSettings = normalizeGlobalSettings(parsed.globalSettings);
-            }
-            cachedSettings = { rules, globalSettings };
-        }
+        cachedSettings = settingsFromRecord(JSON.parse(parentWindow.localStorage.getItem(STORAGE_KEY)));
     } catch (e) {
         console.error('[字数统计] 读取 localStorage 出错', e);
+        cachedSettings = settingsFromRecord();
     }
-
-    return { rules, globalSettings };
+    return cachedSettings;
 }
 
 // 异步加载设置（从 IndexedDB）
 async function loadSettingsAsync() {
-    let rules = getDefaultRules();
-    let globalSettings = getDefaultGlobalSettings();
-
     try {
         // 先尝试从 IndexedDB 读取
         const saved = await loadFromIndexedDB(STORAGE_KEY);
+        if (disposed) return;
         if (saved) {
-            console.log('[字数统计] 从 IndexedDB 读取设置');
-            if (Array.isArray(saved.rules) && saved.rules.length > 0) {
-                rules = saved.rules.map(normalizeRule);
-            }
-            if (saved.globalSettings) {
-                globalSettings = normalizeGlobalSettings(saved.globalSettings);
-            }
-            cachedSettings = { rules, globalSettings };
+            cachedSettings = settingsFromRecord(saved);
             return cachedSettings;
         }
 
@@ -202,19 +185,16 @@ async function loadSettingsAsync() {
         if (legacyData) {
             console.log('[字数统计] 从 localStorage 迁移数据到 IndexedDB');
             const parsed = JSON.parse(legacyData);
-            await saveToIndexedDB(STORAGE_KEY, parsed);
-            // 迁移成功后删除 localStorage 的数据
-            try {
-                // Keep the legacy script’s stored preferences.
-            } catch (e) { }
-            return loadSettingsAsync(); // 重新从 IndexedDB 读取
+            if (parsed && typeof parsed === 'object') {
+                await saveToIndexedDB(STORAGE_KEY, parsed);
+                cachedSettings = settingsFromRecord(parsed);
+            }
         }
     } catch (e) {
+        if (disposed) return;
         console.error('[字数统计] 加载设置出错:', e);
     }
-
-    cachedSettings = { rules, globalSettings };
-    return cachedSettings;
+    return getFreshSettings();
 }
 
 // 保存设置（使用 IndexedDB）

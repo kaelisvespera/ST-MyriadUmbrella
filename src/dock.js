@@ -9,6 +9,7 @@ import { installSyncStatus } from './sync-status.js';
 import { floorSourceCss, installFloorActions } from './floor-action-dock.js';
 import { createDockManager, createSortControls, dockManagerCss, sortFocus, updateGridSample } from './dock-manager.js';
 import { installDockSort } from './dock-float-sort.js';
+import { readPanelViewport as viewport } from './viewport.js';
 
 const POSITION_KEY = 'st-tavern-tools-position';
 // Mobile ST fixes body while html establishes the fixed-position containing
@@ -120,11 +121,6 @@ export function installDock({ onDrop } = {}) {
     const bindings = new Map();
     const slots = new Map();
     const floors = installFloorActions({ list, label: floorLabel, renderManager: renderFloorChoices, onChange: paint });
-    const viewport = () => {
-        const view = window.visualViewport;
-        return { width: view?.width || innerWidth, height: view?.height || innerHeight, left: view?.offsetLeft || 0, top: view?.offsetTop || 0 };
-    };
-
     function align() {
         const listRect = list.getBoundingClientRect();
         for (const [key, binding] of bindings) {
@@ -507,7 +503,7 @@ export function installDock({ onDrop } = {}) {
     };
     const cleanupPress = bindPressActions(hub, { click: toggleHub, hold: () => { hubHeld = true; showManager(); } });
     hub.addEventListener('pointerdown', event => {
-        if (event.button !== 0) return;
+        if (event.button !== 0 || event.isPrimary === false) return;
         const view = viewport();
         const rect = hub.getBoundingClientRect();
         gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, left: rect.left - view.left, top: rect.top - view.top, open };
@@ -527,7 +523,7 @@ export function installDock({ onDrop } = {}) {
         paint();
     });
     const finishDrag = event => {
-        if (!gesture) return;
+        if (!gesture || gesture.id !== event.pointerId) return;
         hub.classList.remove('dragging', 'pressed');
         if (dragged) {
             const view = viewport();
