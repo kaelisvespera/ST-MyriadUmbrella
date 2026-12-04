@@ -1,6 +1,7 @@
 import { discoverFloorActions, findFloorAction, FLOOR_ACTION_REGION, STREAM_COLLECTED_KEYS } from './floor-action-adapters.js';
 import { readConfig, writeConfig } from './config.js';
 import { getHost, notify } from './host.js';
+import { floorActionIcons } from './floor-action-icons.js';
 
 const ROW = '.mes[mesid]';
 const MARK = 'data-st-tools-floor-hidden';
@@ -10,9 +11,6 @@ const editFocus = new Map([
     ['st:mes_edit_add_reasoning', '.reasoning_edit_textarea'],
 ]);
 const nativeConfirm = new Set(['st:mes_edit_delete', 'st:mes_reasoning_delete', 'st:mes_edit_copy']);
-// TT's bundled Font Awesome 6 icons for controls drawn with a private SVG or
-// shadow root. Generic entries use their native glyph or short accessible name.
-const knownGlyphs = { favorite: '\uf004', image: '\uf53f', count: '\ue473', rewrite: '\uf1da', pen: '\uf5ad', coordinate: '\uf276' };
 export const floorSourceCss = `#chat [${MARK}]{position:absolute!important;width:1px!important;height:1px!important;min-width:0!important;min-height:0!important;margin:0!important;padding:0!important;clip-path:inset(50%)!important;overflow:hidden!important}`;
 
 // The TT chat surface can contain unmounted history spacers. Never substitute
@@ -61,23 +59,41 @@ function sameAddress(a, b) {
         && a.character === b.character && a.group === b.group && a.message === b.message && a.swipe === b.swipe && a.text === b.text;
 }
 
+function cssGlyph(value) {
+    // TT appends a CSS alternative after the quoted glyph: content: "…" / "".
+    const content = value?.trim().match(/^"([^"]*)"(?=\s*\/|$)|^'([^']*)'(?=\s*\/|$)/u);
+    if (!content) return '';
+    const glyph = content[1] ?? content[2];
+    const escaped = glyph.match(/^\\([0-9a-f]{1,6})\s?$/i);
+    if (!escaped) return glyph.includes('\\') ? '' : glyph;
+    const code = Number.parseInt(escaped[1], 16);
+    return code && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+}
+
 function paintIcon(slot, entry, label) {
+    const key = slot.dataset.floorKey;
+    if (Object.hasOwn(floorActionIcons, key)) {
+        if (!slot.firstElementChild) {
+            slot.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${floorActionIcons[key]}"/></svg>`;
+        }
+        return;
+    }
     if (!entry && slot.hasChildNodes()) return;
     const source = entry?.source;
-    // Font Awesome's page stylesheet cannot select inside the dock shadow root.
-    // Read only the displayed glyph and font, never copy markup or handlers.
-    const icon = source?.querySelector('i,[class*="fa-"]') || source;
-    const style = icon && getComputedStyle(icon, '::before');
-    // TT appends a CSS alternative after the quoted glyph: content: "…" / "".
-    // Only the first string is visible. Complex content uses the normal fallback.
-    const content = style?.content?.match(/^"([^"\\]+)"(?=\s*\/|$)|^'([^'\\]+)'(?=\s*\/|$)/u);
-    const nativeGlyph = content?.[1] || content?.[2];
-    const fa = !nativeGlyph && knownGlyphs[slot.dataset.floorKey] && getComputedStyle(slot).getPropertyValue('--fa-style-family-classic');
-    const glyph = nativeGlyph || (fa && knownGlyphs[slot.dataset.floorKey]);
+    const icon = source?.matches('.fa,.fas,.far,.fab,[class*="fa-"]') ? source : source?.querySelector('i,[class*="fa-"]') || source;
+    // Font Awesome defines the glyph on the element. Themes can replace its
+    // pseudo-element content or font, so prefer the original icon definition.
+    const faGlyph = icon && cssGlyph(getComputedStyle(icon).getPropertyValue('--fa'));
+    const brands = icon?.matches('.fab,.fa-brands');
+    const familyVariable = brands ? '--fa-style-family-brands' : '--fa-style-family-classic';
+    const faFamily = faGlyph && getComputedStyle(document.documentElement).getPropertyValue(familyVariable).trim();
+    const style = !faGlyph && icon && getComputedStyle(icon, '::before');
+    const nativeGlyph = cssGlyph(style?.content);
+    const glyph = faGlyph || nativeGlyph;
     const text = glyph || Array.from(label).slice(0, 2).join('');
     if (slot.textContent !== text) slot.textContent = text;
-    slot.style.fontFamily = nativeGlyph ? style.fontFamily : fa || '';
-    slot.style.fontWeight = nativeGlyph ? style.fontWeight : fa ? '900' : '';
+    slot.style.fontFamily = faGlyph ? faFamily || (brands ? '"Font Awesome 6 Brands"' : '"Font Awesome 6 Free"') : nativeGlyph ? style.fontFamily : '';
+    slot.style.fontWeight = faGlyph ? (icon?.matches('.far,.fa-regular,.fab,.fa-brands') ? '400' : '900') : nativeGlyph ? style.fontWeight : '';
     slot.classList.toggle('has-glyph', Boolean(glyph));
 }
 
