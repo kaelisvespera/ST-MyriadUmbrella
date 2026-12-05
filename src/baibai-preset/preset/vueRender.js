@@ -536,7 +536,11 @@ function renderPresetVuePromptNameCell(h, prompt, prefix, { allowInspect = true,
 
     const canInspect = promptManager.isPromptInspectionAllowed?.(prompt);
     children.push(allowInspect && canInspect
-        ? h('a', { title: promptName, class: 'prompt-manager-inspect-action' }, nameContent)
+        ? h('a', {
+            title: promptName,
+            class: 'prompt-manager-inspect-action',
+            onClick: event => handlePresetPromptActionButtonClick(event),
+        }, nameContent)
         : h('span', {
             title: promptName,
             class: canInspect ? 'prompt-manager-inspect-action bai-bai-preset-prompt-name-visual-only' : '',
