@@ -1,5 +1,6 @@
+import { getCurrentChatId, main_api } from '@sillytavern/script';
 import { t } from '@sillytavern/scripts/i18n';
-import { promptManager } from '@sillytavern/scripts/openai';
+import { oai_settings, promptManager } from '@sillytavern/scripts/openai';
 import { callGenericPopup, POPUP_TYPE } from '@sillytavern/scripts/popup';
 import { escapeHtml, uuidv4 } from '@sillytavern/scripts/utils';
 import { PRESET_PROMPT_DELETE_CHOICE_DELETE, PRESET_PROMPT_DELETE_CHOICE_DETACH, PRESET_PROMPT_MANAGER_LIST_SELECTOR, refreshPromptManagerTokensDebounced } from './constants.js';
@@ -11,10 +12,12 @@ import { flushPendingPresetPromptChanges, markOpenAiPresetSavePending, markPrese
 import { saveOpenAiPresetAfterPromptEdit } from './saveToggle.js';
 import { LOG_PREFIX, settings } from './state.js';
 import { isPromptManagerReadyForFastPresetSwitch, renderPromptManagerListWithoutTokenStats } from './switchFast.js';
-import { isPresetGroupingEnabled } from './util.js';
+import { isPresetGenerationActive, isPresetGroupingEnabled } from './util.js';
 import { getPresetVuePromptListManagerState, getPromptManagerListElement, isPresetVuePromptListManagerActive, syncPresetVuePromptListManagerState } from './vueList.js';
 import { startPresetVuePromptGroupRangeSelection } from './vueModel.js';
 import { isPresetPromptDeleteOrDetachAllowed } from './vueRender.js';
+
+let pendingChatHistoryInspection = false;
 
 async function handlePresetPromptActionButtonClick(event, action = null) {
     action ||= event?.currentTarget instanceof Element ? event.currentTarget : null;
@@ -211,6 +214,39 @@ async function handlePresetPromptActionButtonClick(event, action = null) {
     event.stopPropagation?.();
     event.stopImmediatePropagation?.();
     closePresetPromptActionMenus();
+
+    if (handler === promptManager.handleInspect && promptId === 'chatHistory') {
+        if (pendingChatHistoryInspection) return;
+        if (!promptManager.messages?.hasItemWithIdentifier?.(promptId)) {
+            const chatId = getCurrentChatId();
+            if (chatId == null || main_api !== 'openai' || typeof promptManager.tryGenerate !== 'function') {
+                toastr.info(t`Chat History 暂无可查看的预览。`);
+                return;
+            }
+            if (isPresetGenerationActive()) {
+                toastr.info(t`正在生成回复，请稍后再查看 Chat History。`);
+                return;
+            }
+            const presetName = oai_settings.preset_settings_openai;
+            const character = promptManager.activeCharacter;
+            pendingChatHistoryInspection = true;
+            try {
+                // Reuse the host's prompt assembly dry run, never send a completion.
+                await promptManager.tryGenerate();
+            } catch (error) {
+                console.debug(`${LOG_PREFIX} Chat History preview unavailable`, error);
+            } finally {
+                pendingChatHistoryInspection = false;
+            }
+            if (!action.isConnected || !isPresetGroupingEnabled() || main_api !== 'openai'
+                || getCurrentChatId() !== chatId || oai_settings.preset_settings_openai !== presetName
+                || promptManager.activeCharacter !== character || isPresetGenerationActive()) return;
+            if (!promptManager.messages?.hasItemWithIdentifier?.(promptId)) {
+                toastr.info(t`Chat History 暂无可查看的预览。`);
+                return;
+            }
+        }
+    }
 
     const originalSaveServiceSettings = promptManager.saveServiceSettings;
 
