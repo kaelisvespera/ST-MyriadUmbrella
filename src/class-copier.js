@@ -54,7 +54,7 @@ export function installClassCopier() {
     document.head.append(style);
     document.body.append(button, status);
 
-    let mode = null, highlight = null, previousOutline = null;
+    let mode = null, highlight = null, previousOutline = [];
     let pending = null, press = null, passing = false, drag = null, suppressClick = false;
     let statusTimer = 0, feedbackVersion = 0;
     let preferred = null;
@@ -82,16 +82,21 @@ export function installClassCopier() {
 
     function paint(element) {
         if (element === highlight) return;
-        if (highlight && highlight.style.getPropertyValue('outline') === previousOutline.written) {
-            if (previousOutline.value) highlight.style.setProperty('outline', previousOutline.value, previousOutline.priority);
-            else highlight.style.removeProperty('outline');
+        for (const {property, value, priority, written} of previousOutline) {
+            const inline = highlight.style;
+            if (inline.getPropertyValue(property) !== written || inline.getPropertyPriority(property) !== 'important') continue;
+            if (value) inline.setProperty(property, value, priority);
+            else inline.removeProperty(property);
         }
         highlight = element?.style ? element : null;
+        previousOutline = [];
         if (highlight) {
             const inline = highlight.style;
-            previousOutline = { value: inline.getPropertyValue('outline'), priority: inline.getPropertyPriority('outline') };
+            previousOutline = ['outline-style','outline-color','outline-width'].map(property => ({
+                property, value: inline.getPropertyValue(property), priority: inline.getPropertyPriority(property),
+            }));
             inline.setProperty('outline', '2px solid #43bb91', 'important');
-            previousOutline.written = inline.getPropertyValue('outline');
+            for (const saved of previousOutline) saved.written = inline.getPropertyValue(saved.property);
         }
     }
     async function copy(selector) {

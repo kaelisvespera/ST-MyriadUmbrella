@@ -27,7 +27,7 @@ async function check(browser, mobile) {
             window.actions = [];
             Object.defineProperty(navigator, 'clipboard', {configurable:true,value:{writeText: async text => copies.push(text)}});
             document.getElementById('a:b').addEventListener('click', e => actions.push(e.isTrusted));
-            document.getElementById('host').attachShadow({mode:'open'}).innerHTML = '<button id="shadow:action" class="a/b">Inside</button>';
+            document.getElementById('host').attachShadow({mode:'open'}).innerHTML = '<button id="shadow:action" class="a/b" style="outline-color:red">Inside</button>';
             const {installDropdownBeautify} = await import('/src/dropdown-beautify.js');
             const {installClassCopier} = await import('/src/class-copier.js');
             window.dropStop = installDropdownBeautify('st');
@@ -78,7 +78,8 @@ async function check(browser, mobile) {
         else await page.keyboard.press('Escape');
         assert.equal(await button.getAttribute('aria-pressed'),'false');
         assert.equal(await page.evaluate(()=>copier.handleBack()),false);
-        assert.equal(await inner.evaluate(el=>el.style.outline),'');
+        assert.equal(await inner.evaluate(el=>el.style.outlineColor),'red');
+        assert.equal(await inner.evaluate(el=>el.style.outlineStyle),'');
         await activate(select); await list.waitFor();
         await activate(list.locator('.gr-option[data-index="0"]'));
         await page.waitForFunction(()=>document.getElementById('appearance').value==='One');
