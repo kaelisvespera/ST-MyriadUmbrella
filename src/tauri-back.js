@@ -18,14 +18,17 @@ function closeRedBirdPanel(win) {
 }
 
 // TT's native bridge does not traverse shadow roots to find open panels.
-export function installTauriBack(consume, win = window) {
+export function installTauriBack(consume, win = window, consumeDialog) {
     const original = win.__TAURITAVERN_HANDLE_BACK__;
     if (!win.__TAURITAVERN_HOST__ || typeof original !== 'function') return null;
 
     let active = true;
     function handleBack() {
-        if (active && !win.document.querySelector('dialog[open]:not([closing])')
-            && (consume() || closeRedBirdPanel(win))) return true;
+        if (active) {
+            const open = win.document.querySelectorAll('dialog[open]:not([closing])');
+            const dialog = open[open.length - 1];
+            if (dialog ? consumeDialog?.(dialog) : consume() || closeRedBirdPanel(win)) return true;
+        }
         return original.call(this);
     }
     win.__TAURITAVERN_HANDLE_BACK__ = handleBack;

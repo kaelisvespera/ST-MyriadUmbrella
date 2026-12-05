@@ -30,22 +30,32 @@ test('TT mobile hosts use the compact home even at tablet widths', () => {
 });
 
 test('TT Back leaves light DOM dialogs to the host and restores the previous bridge', () => {
-    let hostDialog = true;
+    const searchDialog = {};
+    const hostDialog = {};
+    let dialogs = [searchDialog, hostDialog];
     let hostCalls = 0;
     let umbrellaCalls = 0;
+    let searchCalls = 0;
     const original = () => { hostCalls++; return true; };
     const win = {
         __TAURITAVERN_HOST__: { kind: 'mobile' },
         __TAURITAVERN_HANDLE_BACK__: original,
-        document: { querySelector: () => hostDialog },
+        document: { querySelectorAll: () => dialogs },
     };
-    const stop = installTauriBack(() => { umbrellaCalls++; return true; }, win);
+    const stop = installTauriBack(() => { umbrellaCalls++; return true; }, win, dialog => {
+        if (dialog !== searchDialog) return false;
+        searchCalls++;
+        return true;
+    });
 
     assert.equal(win.__TAURITAVERN_HANDLE_BACK__(), true);
-    assert.deepEqual([hostCalls, umbrellaCalls], [1, 0]);
-    hostDialog = false;
+    assert.deepEqual([hostCalls, umbrellaCalls, searchCalls], [1, 0, 0]);
+    dialogs = [searchDialog];
     assert.equal(win.__TAURITAVERN_HANDLE_BACK__(), true);
-    assert.deepEqual([hostCalls, umbrellaCalls], [1, 1]);
+    assert.deepEqual([hostCalls, umbrellaCalls, searchCalls], [1, 0, 1]);
+    dialogs = [];
+    assert.equal(win.__TAURITAVERN_HANDLE_BACK__(), true);
+    assert.deepEqual([hostCalls, umbrellaCalls, searchCalls], [1, 1, 1]);
     stop();
     assert.equal(win.__TAURITAVERN_HANDLE_BACK__, original);
 });
@@ -63,7 +73,7 @@ test('TT Back dismisses the mobile RedBird action sheet before the sidebar or ch
     const win = {
         __TAURITAVERN_HOST__: { kind: 'mobile' },
         __TAURITAVERN_HANDLE_BACK__: () => { closed.push('chat'); return true; },
-        document: { querySelector: selector => layers.get(selector) },
+        document: { querySelector: selector => layers.get(selector), querySelectorAll: () => [] },
         getComputedStyle: () => ({ visibility: 'visible' }),
     };
     installTauriBack(() => false, win);

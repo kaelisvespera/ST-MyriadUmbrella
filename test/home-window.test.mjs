@@ -59,6 +59,32 @@ test('native dialog backdrop uses coordinates so dialog padding remains internal
   click(5, 5); assert.equal(closes, 1);
 });
 
+test('a full-viewport dialog dismisses only taps outside its content surface', () => {
+  const target = new Target();
+  const panel = { getBoundingClientRect: () => rect(20, 40, 300, 500) };
+  let closes = 0;
+  layout.bindOutsideClose({ target, panel, nativeDialog: true, close: () => closes++ });
+  const tap = (x, y) => {
+    for (const type of ['pointerdown', 'pointerup', 'click']) target.emit(type, { clientX: x, clientY: y });
+  };
+  tap(35, 45);
+  assert.equal(closes, 0);
+  tap(5, 5);
+  assert.equal(closes, 1);
+  target.emit('pointerdown', { clientX: 35, clientY: 45, target: panel });
+  target.emit('pointerup');
+  target.emit('click');
+  assert.equal(closes, 1);
+  let prevented = false;
+  target.emit('pointerdown');
+  target.emit('pointerup');
+  target.emit('touchend', { cancelable: true, preventDefault: () => { prevented = true; } });
+  assert.equal(closes, 2);
+  assert.equal(prevented, true);
+  target.emit('click');
+  assert.equal(closes, 2);
+});
+
 
 test('foreign fixed shadow window remains interactive while outside blank dismisses', () => {
   const target = new Target(), ownHost = {}, foreignHost = {}, foreignRoot = { nodeType: 11, host: foreignHost };

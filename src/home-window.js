@@ -21,7 +21,8 @@ export function bindOutsideClose({ target, panel, close, canClose = () => true, 
   let gesture = null;
   const outside = event => {
     if (nativeDialog) {
-      if (event.target !== panel) return false;
+      // A full-viewport dialog can supply the backdrop for a smaller content panel.
+      if (event.target !== target && event.target !== panel) return false;
       const rect = panel.getBoundingClientRect();
       return event.clientX < rect.left || event.clientX > rect.left + rect.width || event.clientY < rect.top || event.clientY > rect.top + rect.height;
     }
@@ -51,10 +52,10 @@ export function bindOutsideClose({ target, panel, close, canClose = () => true, 
     gesture.up = outside(event);
   };
   const reset = () => { gesture = null; };
-  const click = event => {
-    const dismiss = gesture?.up && !gesture.moved && canClose();
+  const dismiss = event => {
+    const shouldClose = gesture?.up && !gesture.moved && canClose();
     reset();
-    if (dismiss) {
+    if (shouldClose) {
       // Backdrop gestures owned by the panel must not activate what is behind it.
       if (consume || nativeDialog || event.composedPath?.().includes(panel)) {
         event.preventDefault?.();
@@ -63,8 +64,15 @@ export function bindOutsideClose({ target, panel, close, canClose = () => true, 
       close();
     }
   };
-  const listeners = [['pointerdown', down], ['pointermove', move], ['pointerup', up], ['pointercancel', reset], ['click', click]];
-  for (const [type, listener] of listeners) target.addEventListener(type, listener, true);
+  const listeners = [['pointerdown', down], ['pointermove', move], ['pointerup', up], ['pointercancel', reset], ['click', dismiss]];
+  if (nativeDialog) {
+    // Touch backdrops can complete a tap without emitting a click. Cancel the
+    // touch release before closing so a delayed click can't reach the surface below.
+    listeners.push(['touchend', event => {
+      if (event.cancelable && gesture?.up && !gesture.moved && canClose()) dismiss(event);
+    }, { capture: true, passive: false }]);
+  }
+  for (const [type, listener, options = true] of listeners) target.addEventListener(type, listener, options);
   return () => { reset(); for (const [type, listener] of listeners) target.removeEventListener(type, listener, true); };
 }
 

@@ -100,7 +100,8 @@ function init() {
     });
     cleanupTauriBack = installTauriBack(() => activeTools.get('classCopier')?.handleBack()
         || activeTools.get('globalSearch')?.handleBack() || activeTools.get('selectionHelper')?.handleBack()
-        || home?.handleBack() || dock?.handleBack?.());
+        || home?.handleBack() || dock?.handleBack?.(), window,
+        dialog => dialog.closest('#qjs-global-search-panel') && activeTools.get('globalSearch')?.handleBack());
     commandCleanups.push(registerCommands(), registerChatNavigationCommands(), installSlashCommands(getHost(), [{
         name: 'timeformat', aliases: ['tf'], helpString: '打开千机伞的聊天时间格式设置',
         callback: () => { home?.openTimeFormat(); return ''; },

@@ -85,10 +85,26 @@ async function check(browser, mobile) {
         await page.waitForFunction(()=>document.getElementById('appearance').value==='One');
         if (!mobile) {
             const rect=await button.boundingBox();
+            await button.evaluate(el=>el.addEventListener('pointerdown',e=>{window.dragId=e.pointerId;},{once:true}));
             await page.mouse.move(rect.x+15,rect.y+15); await page.mouse.down();
+            const reads = await button.evaluate(async el => {
+                const measure = el.getBoundingClientRect.bind(el);
+                let count = 0;
+                el.getBoundingClientRect = () => { count++; return measure(); };
+                for (let i=0;i<20;i++) {
+                    el.dispatchEvent(new PointerEvent('pointermove',{pointerId:window.dragId,clientX:90+i,clientY:300+i}));
+                    window.visualViewport.dispatchEvent(new Event('scroll'));
+                }
+                const beforeFrame = count;
+                await new Promise(requestAnimationFrame);
+                delete el.getBoundingClientRect;
+                return [beforeFrame,count];
+            });
+            assert.deepEqual(reads,[0,1],'drag and viewport events in one frame share one geometry read');
             await page.mouse.move(50,390,{steps:5}); await page.mouse.up();
             assert.equal(await button.getAttribute('aria-pressed'),'false');
             const placed=await button.boundingBox();
+            assert.ok(Math.abs(placed.x-35)<2 && Math.abs(placed.y-375)<2,'release commits the final pointer position');
             await page.evaluate(()=>{copier();window.copier=installCopier();});
             const restored=await button.boundingBox();
             assert.ok(Math.abs(placed.y-restored.y)<2 && Math.abs(placed.x-restored.x)<2);
@@ -97,7 +113,16 @@ async function check(browser, mobile) {
         }
         await activate(button);await activate(action);
         const before=await read();
-        await page.evaluate(()=>copier());await page.waitForTimeout(330);
+        const afterDispose = await button.evaluate(async el => {
+            let reads=0;
+            const measure=el.getBoundingClientRect.bind(el);
+            el.getBoundingClientRect=()=>{ reads++; return measure(); };
+            window.visualViewport.dispatchEvent(new Event('resize'));
+            window.copier();await new Promise(requestAnimationFrame);
+            return reads;
+        });
+        assert.equal(afterDispose,0,'disabling cancels pending viewport layout');
+        await page.waitForTimeout(330);
         assert.deepEqual(await read(),before);
         assert.equal(await button.count(),0);
         await activate(action);

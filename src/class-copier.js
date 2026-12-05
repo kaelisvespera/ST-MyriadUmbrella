@@ -56,7 +56,7 @@ export function installClassCopier() {
 
     let mode = null, highlight = null, previousOutline = [];
     let pending = null, press = null, passing = false, drag = null, suppressClick = false;
-    let statusTimer = 0, feedbackVersion = 0;
+    let statusTimer = 0, feedbackVersion = 0, placementFrame = 0;
     let preferred = null;
     try {
         const saved = JSON.parse(localStorage.getItem(positionKey));
@@ -70,15 +70,28 @@ export function installClassCopier() {
         const x = Math.max(view.left + 4, Math.min(point?.x ?? right - 8, right));
         const y = Math.max(view.top + 4, Math.min(point?.y ?? view.top + 76, bottom));
         if (!box.width || !box.height) return;
-        const css = getComputedStyle(button);
-        button.style.left = (parseFloat(css.left) + (x - box.left) * button.offsetWidth / box.width) + 'px';
-        button.style.top = (parseFloat(css.top) + (y - box.top) * button.offsetHeight / box.height) + 'px';
+        const dx = x - box.left, dy = y - box.top;
+        if (Math.abs(dx) > .1 || Math.abs(dy) > .1) {
+            const css = getComputedStyle(button);
+            const left = parseFloat(css.left) + dx * button.offsetWidth / box.width;
+            const top = parseFloat(css.top) + dy * button.offsetHeight / box.height;
+            if (Math.abs(dx) > .1) button.style.left = left + 'px';
+            if (Math.abs(dy) > .1) button.style.top = top + 'px';
+        }
+        return { x, y };
+    }
+    function schedulePlacement() {
+        if (placementFrame) return;
+        placementFrame = requestAnimationFrame(() => {
+            placementFrame = 0;
+            place(drag?.point ?? preferred);
+        });
     }
     place();
     const on = (target, name, listener) => target?.addEventListener(name, listener, { signal: lifetime.signal });
-    on(window, 'resize', () => place());
-    on(window.visualViewport, 'resize', () => place());
-    on(window.visualViewport, 'scroll', () => place());
+    on(window, 'resize', schedulePlacement);
+    on(window.visualViewport, 'resize', schedulePlacement);
+    on(window.visualViewport, 'scroll', schedulePlacement);
 
     function paint(element) {
         if (element === highlight) return;
@@ -188,16 +201,20 @@ export function installClassCopier() {
         const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
         if (!suppressClick && Math.hypot(dx, dy) < 6) return;
         suppressClick = true;
-        place({x: drag.left + dx, y: drag.top + dy});
+        drag.point = {x: drag.left + dx, y: drag.top + dy};
+        schedulePlacement();
     });
     on(button, 'pointerup', event => {
         if (drag?.id !== event.pointerId) return;
-        drag = null;
-        if (suppressClick && !isDockedTarget(button)) {
-            const box = button.getBoundingClientRect();
-            preferred = { x: box.left, y: box.top };
-            try { localStorage.setItem(positionKey, JSON.stringify(preferred)); } catch { /* storage is optional */ }
+        if (suppressClick) {
+            cancelAnimationFrame(placementFrame); placementFrame = 0;
+            const final = place({ x: drag.left + event.clientX - drag.x, y: drag.top + event.clientY - drag.y });
+            if (final) {
+                preferred = final;
+                try { localStorage.setItem(positionKey, JSON.stringify(preferred)); } catch { /* storage is optional */ }
+            }
         }
+        drag = null;
     });
     on(button, 'pointercancel', () => { drag = null; });
     on(button, 'click', event => {
@@ -207,6 +224,7 @@ export function installClassCopier() {
     function dispose() {
         stopMode();
         lifetime.abort();
+        cancelAnimationFrame(placementFrame);
         button.remove(); status.remove(); style.remove();
     }
     dispose.handleBack = stopMode;

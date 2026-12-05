@@ -3,12 +3,16 @@ import { navigateToChatFloor, scrollToChatBottom } from './chat-navigation.js';
 import { createSearchChatAdapter } from './global-search-chat.js';
 import { createSearchSettingsAdapter } from './global-search-settings.js';
 import { readPanelViewport } from './viewport.js';
+import { bindOutsideClose } from './home-window.js';
+import { globalSearchCss } from './global-search-style.js';
+import { escapeHtml, highlightSearchText, makeSearchSnippet } from './global-search-highlight.js';
 
 // Adapted with permission from the supplied 全局搜索与替换 script.
 const SCRIPT_KEY = 'qjs-global-search';
 const PANEL_ID = SCRIPT_KEY + '-panel';
+const DETAIL_ID = SCRIPT_KEY + '-detail';
 const STYLE_ID = SCRIPT_KEY + '-style';
-const RESULT_LIMIT_STEP = 100;
+const RESULT_LIMIT_STEP = 40;
 
 export function installGlobalSearch() {
   const hostDocument = document, $ = window.jQuery;
@@ -21,13 +25,10 @@ export function installGlobalSearch() {
     getCharWorldbookNames, getChatWorldbookName, getGlobalWorldbookNames, replaceWorldbook, getPresetNames,
     getLoadedPresetName, getPreset, updatePresetWith, reloadEditor, openWorldbookEntry } = createSearchSettingsAdapter(signal);
   const state = { busy: false, displayLimit: RESULT_LIMIT_STEP, results: [], lastSearch: null, cache: new Map() };
-  let viewportListeners, returnFocus, cacheChat;
+  let viewportListeners, releaseBackdrop, returnFocus, cacheChat, detailTrigger, listScroll = 0;
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const getContext = getHost;
 
-  function escapeHtml(value) {
-    return String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#039;');
-  }
   const stripJsonl = fileName => String(fileName ?? '').replace(/\.jsonl$/i, '');
   const normalizeText = value => String(value ?? '').normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
 
@@ -339,7 +340,7 @@ export function installGlobalSearch() {
   }
 
   function clearScopeSelection(box, dialog) {
-    const checked = [...box.querySelectorAll('input:checked'), ...dialog.querySelectorAll('input:checked')];
+    const checked = [...box.querySelectorAll('.qjs-search-scope:checked'), ...dialog.querySelectorAll('input:checked')];
     if (!checked.length) return;
     for (const input of checked) input.checked = false;
     updatePickerCount(dialog);
@@ -348,9 +349,10 @@ export function installGlobalSearch() {
 
   function updateScopeCount(box) {
     const kind = box.querySelector('.qjs-search-picker-open').dataset.kind;
-    const direct = box.querySelectorAll('input[type="checkbox"]:checked').length;
+    const direct = box.querySelectorAll('.qjs-search-scope:checked').length;
     const count = direct + selectedValues(box.closest('.qjs-search-scope-section'), 'qjs-search-' + kind + '-name').size;
-    box.querySelector('summary').textContent = pickerTitles[kind] + (count ? '（已选' + count + '项）' : '');
+    const clear = box.querySelector('.qjs-search-scope-clear');
+    if (clear) clear.hidden = count === 0;
   }
 
   function updatePickerCount(dialog) {
@@ -404,6 +406,9 @@ export function installGlobalSearch() {
     updatePickerCount(dialog);
     if (open && !dialog.open) {
       dialog.showModal();
+      const release = bindOutsideClose({ target: dialog, panel: dialog, nativeDialog: true,
+        close: () => dialog.close() });
+      dialog.addEventListener('close', release, { once: true });
       query.focus();
     }
   }
@@ -433,10 +438,13 @@ export function installGlobalSearch() {
 
   function searchTerms() {
     const panel = hostDocument.getElementById(PANEL_ID);
-    const terms = [{term: panel.querySelector('.qjs-search-query').value.trim(), root: panel.querySelector('.qjs-search-main-scope')}];
+    const mainScope = panel.querySelector('.qjs-search-main-scope');
+    const terms = [{term: panel.querySelector('.qjs-search-query').value.trim(), root: mainScope}];
     for (const row of panel.querySelectorAll('.qjs-search-filter-row:not(.is-disabled)')) {
       const term = row.querySelector('.qjs-search-filter').value.trim();
-      if (term) terms.push({term, root: row.querySelector('.qjs-search-scope-section')});
+      if (!term) continue;
+      const scope = row.querySelector('.qjs-search-scope-section');
+      terms.push({term, root: selectedScopes(scope).size ? scope : mainScope});
     }
     return terms;
   }
@@ -457,14 +465,39 @@ export function installGlobalSearch() {
   function updateReplaceAvailability() {
     const query = String($host(`#${PANEL_ID} .qjs-search-query`).val() ?? '').trim();
     const canReplace = !state.busy
-      && state.lastSearch?.replaceableResultCount > 0
+      && state.lastSearch?.replaceableMatchCount > 0
       && state.lastSearch.query === query
       && state.lastSearch.signature === searchSignature();
     $host(`#${PANEL_ID} .qjs-search-replace-button`).prop('disabled', !canReplace);
+    const matches = state.lastSearch?.replaceableMatchCount;
+    $host(`#${PANEL_ID} .qjs-search-replace-summary`).text(matches == null ? '' : matches + ' 处可替换');
+    $host(`#${PANEL_ID} .qjs-search-replace-help`).text(matches == null
+      ? '先搜索，再确认要替换的精确命中。'
+      : matches ? '只替换主关键词的精确命中。留空会删除命中的文字。'
+        : '当前结果没有可替换的精确命中。');
+  }
+
+  function updateSearchSummaries() {
+    const $panel = $host('#' + PANEL_ID);
+    for (const scope of $panel.find('.qjs-search-scope-section')) {
+      const choices = [...scope.querySelectorAll('.qjs-search-scope:checked')].map(input => input.closest('label').textContent.trim());
+      for (const [kind, name] of Object.entries(pickerTitles)) {
+        const count = selectedValues(scope, 'qjs-search-' + kind + '-name').size;
+        if (count) choices.push(`指定${name} ${count} 项`);
+      }
+      scope.querySelector('.qjs-search-scope-summary').textContent = choices.length > 2
+        ? choices.slice(0, 2).join(' · ') + `等 ${choices.length} 项`
+        : choices.join(' · ') || (scope.classList.contains('qjs-search-main-scope') ? '未选择' : '跟随主关键词');
+    }
+    const active = searchTerms().length - 1;
+    const fuzzy = $panel.find('.qjs-search-fuzzy').prop('checked');
+    const summaries = [active ? `${active} 个筛选词` : '', fuzzy ? '模糊匹配' : ''].filter(Boolean);
+    $panel.find('.qjs-search-options-summary').text(summaries.join(' · '));
   }
 
   function invalidateLastSearch(showMessage = true) {
     state.lastSearch = null;
+    updateSearchSummaries();
     updateReplaceAvailability();
     if (showMessage && state.results.length) setStatus('搜索条件已改变，请重新搜索后再替换。', 'warning');
   }
@@ -558,10 +591,9 @@ export function installGlobalSearch() {
         sliceStarted = performance.now();
       }
       const text = normalizeText(record.text);
-      const scores = terms.map(({needle}) => matcher(text, needle));
-      if (scores.every(score => score !== null)) {
-        results.push({...record, score: scores[0], matchedTerm: terms[0].term, primary});
-      }
+      const score = matcher(text, terms[0].needle);
+      if (score === null || terms.some(({needle}, index) => index > 0 && matcher(text, needle) === null)) continue;
+      results.push({...record, score, matchedTerms: terms.map(({term}) => term), primary});
     }
     if (chat !== JSON.stringify(currentSource())) throw new Error('当前聊天已切换，请重新搜索。');
     return {results, checked};
@@ -576,21 +608,6 @@ export function installGlobalSearch() {
     updateReplaceAvailability();
   }
 
-  function makeSnippet(textValue, queryValue, fuzzy) {
-    const text = String(textValue ?? '').replace(/\s+/g, ' ').trim();
-    const query = String(queryValue ?? '').trim();
-    const matchIndex = query ? text.toLocaleLowerCase().indexOf(query.toLocaleLowerCase()) : -1;
-    const center = matchIndex >= 0 ? matchIndex : 0;
-    const start = Math.max(0, center - 75);
-    const end = Math.min(text.length, Math.max(center + query.length + 110, 220));
-    const slice = text.slice(start, end);
-    const prefix = start > 0 ? '…' : '';
-    const suffix = end < text.length ? '…' : '';
-    if (matchIndex < 0 || fuzzy) return `${escapeHtml(prefix)}${escapeHtml(slice)}${escapeHtml(suffix)}`;
-    const localIndex = matchIndex - start;
-    return `${escapeHtml(prefix)}${escapeHtml(slice.slice(0, localIndex))}<mark>${escapeHtml(slice.slice(localIndex, localIndex + query.length))}</mark>${escapeHtml(slice.slice(localIndex + query.length))}${escapeHtml(suffix)}`;
-  }
-
   function resultLabels(result) {
     if (result.recordType === 'preset') return ['预设', result.fieldLabel];
     if (result.recordType === 'worldbook') return [`UID ${result.uid}`, result.fieldLabel];
@@ -599,38 +616,54 @@ export function installGlobalSearch() {
     return [result.chatName, `第 ${result.messageId} 层`];
   }
 
-  function renderResults() {
+  function renderResults(start = 0) {
     const $panel = $host(`#${PANEL_ID}`);
-    const visible = state.results.slice(0, state.displayLimit);
+    const results = $panel.find('.qjs-search-results')[0];
+    const more = $panel.find('.qjs-search-more-button')[0];
+    const visible = state.results.slice(start, state.displayLimit);
     if (!visible.length) {
-      $panel.find('.qjs-search-results').html('<div class="qjs-search-empty">没有找到匹配内容。</div>');
-      $panel.find('.qjs-search-more-button').hide();
+      results.innerHTML = '<div class="qjs-search-empty">没有找到匹配内容。可修改关键词或扩大搜索范围。</div>';
+      more.hidden = true;
       return;
     }
-    $panel.find('.qjs-search-results').html(visible.map((result, index) => {
+    const html = visible.map((result, index) => {
       const fuzzy = result.score < 1;
       const labels = resultLabels(result);
       const dateValue = result.date ? new Date(result.date) : null;
       const date = dateValue && !Number.isNaN(dateValue.getTime()) ? dateValue.toLocaleString() : String(result.date ?? '');
-      return `<button class="qjs-search-result" type="button" data-result-index="${index}">
+      return `<button class="qjs-search-result" type="button" data-result-index="${start + index}">
         <span class="qjs-search-result-head"><strong>${escapeHtml(result.ownerName)}</strong><span>${escapeHtml(labels[0])}</span><span>${escapeHtml(labels[1])}</span>${fuzzy ? `<span class="qjs-search-score">相似 ${Math.round(result.score * 100)}%</span>` : ''}</span>
         <span class="qjs-search-result-meta">${escapeHtml(result.speaker)} · ${escapeHtml(result.role)}${date ? ` · ${escapeHtml(date)}` : ''}</span>
-        <span class="qjs-search-snippet">${makeSnippet(result.text, result.matchedTerm, fuzzy)}</span></button>`;
-    }).join(''));
-    $panel.find('.qjs-search-more-button').toggle(state.displayLimit < state.results.length);
+        <span class="qjs-search-snippet">${makeSearchSnippet(result.text, result.matchedTerms)}</span></button>`;
+    }).join('');
+    if (start) results.insertAdjacentHTML('beforeend', html);
+    else results.innerHTML = html;
+    more.hidden = state.displayLimit >= state.results.length;
   }
 
-  async function runSearch(forceRefresh = false) {
+  async function runSearch(forceRefresh = false, replaced = 0) {
     if (state.busy) return;
     const $panel = $host(`#${PANEL_ID}`);
     const query = String($panel.find('.qjs-search-query').val() ?? '').trim();
     const fuzzy = $panel.find('.qjs-search-fuzzy').prop('checked') === true;
     if (!query) { setStatus('请输入要搜索的关键词。', 'warning'); $panel.find('.qjs-search-query').trigger('focus'); return; }
+    const mainScope = $panel.find('.qjs-search-main-scope')[0];
+    if (!selectedScopes(mainScope).size) {
+      mainScope.open = true;
+      mainScope.querySelector('summary').focus();
+      setStatus('请选择要搜索的范围。', 'warning');
+      return;
+    }
+    $panel.find('.qjs-search-disclosure[open]').prop('open', false);
+    const searchButton = $panel.find('.qjs-search-search-button')[0];
+    if (hostDocument.activeElement !== searchButton) searchButton.focus({ preventScroll: true });
+    $panel.find('.qjs-search-body')[0].scrollTop = 0;
     state.lastSearch = null;
     setBusy(true);
     state.results = [];
     state.displayLimit = RESULT_LIMIT_STEP;
     $panel.find('.qjs-search-results').html('<div class="qjs-search-empty">正在读取所选范围…</div>');
+    $panel.find('.qjs-search-more-button').prop('hidden', true);
     setStatus('正在读取所选范围…');
     try {
       const {results, checked} = await collectMatches(forceRefresh, fuzzy ? fuzzyScore : exactScore);
@@ -638,19 +671,26 @@ export function installGlobalSearch() {
 
       state.results.sort((a, b) => b.score - a.score);
       renderResults();
-      const replaceableResultCount = state.results.filter(result => result.primary && result.replaceable !== false && countMatches(result.text, query) > 0).length;
-      state.lastSearch = { query, signature: searchSignature(), resultCount: state.results.length, replaceableResultCount };
-      setStatus(`找到 ${state.results.length} 条结果（已搜索 ${checked} 项）${fuzzy ? '，模糊匹配已开启' : ''}。`, state.results.length ? 'success' : '');
+      const replaceableMatchCount = state.results.reduce((total, result) => total +
+        (result.primary && result.replaceable !== false ? countMatches(result.text, query) : 0), 0);
+      state.lastSearch = { query, signature: searchSignature(), replaceableMatchCount };
+      const resultCount = `${state.results.length} 条结果`;
+      const summary = replaced ? `已替换 ${replaced} 处 · 剩余 ${resultCount}` : `${resultCount} · 已搜索 ${checked} 项`;
+      setStatus(summary, state.results.length || replaced ? 'success' : '');
     } catch (error) {
       if (signal.aborted) return;
       console.error(`[${SCRIPT_KEY}] 搜索失败`, error);
-      setStatus(`搜索失败：${error?.message ?? error}`, 'error');
+      setStatus(`${replaced ? `已替换 ${replaced} 处，刷新结果失败` : '搜索失败'}。${error?.message ?? error}`, 'error');
       $panel.find('.qjs-search-results').html('<div class="qjs-search-empty">无法完成搜索，请查看上方提示。</div>');
     } finally { if (!signal.aborted) setBusy(false); }
   }
 
   const literalRegex = query => new RegExp(String(query).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
-  const countMatches = (text, query) => [...String(text ?? '').matchAll(literalRegex(query))].length;
+  function countMatches(text, query) {
+    let count = 0;
+    for (const match of String(text ?? '').matchAll(literalRegex(query))) count++;
+    return count;
+  }
   const replaceMatches = (text, query, replacement) => String(text ?? '').replace(literalRegex(query), () => replacement);
 
   async function confirmReplacement(query, replacement, count, records) {
@@ -661,11 +701,18 @@ export function installGlobalSearch() {
     }, {});
     const summary = Object.entries(counts).map(([label, value]) => `${escapeHtml(label)}：${value} 处`).join('<br>');
     const context = getContext();
-    const html = `<div><p>将把 <code>${escapeHtml(query)}</code> 替换为 <code>${escapeHtml(replacement) || '（空字符串）'}</code>。</p><p>${summary}</p><p><strong>共 ${count} 处。此操作会直接写回文件，请确认。</strong></p></div>`;
+    const html = `<div id="${SCRIPT_KEY}-confirm-copy"><p>将把 <code>${escapeHtml(query)}</code> 替换为 <code>${escapeHtml(replacement) || '（空字符串）'}</code>。</p><p>${summary}</p><p><strong>共 ${count} 处。此操作会直接写回文件，请确认。</strong></p></div>`;
     if (context.callGenericPopup && context.POPUP_TYPE) {
-      const result = await context.callGenericPopup(html, context.POPUP_TYPE.CONFIRM);
-      const affirmative = context.POPUP_RESULT?.AFFIRMATIVE;
-      return result === true || (affirmative != null && result === affirmative);
+      const pending = context.callGenericPopup(html, context.POPUP_TYPE.CONFIRM);
+      const dialog = hostDocument.getElementById(SCRIPT_KEY + '-confirm-copy')?.closest('dialog');
+      const cancel = dialog?.querySelector('.popup-button-cancel');
+      const release = cancel && bindOutsideClose({ target: dialog, panel: dialog, nativeDialog: true,
+        close: () => cancel.click() });
+      try {
+        const result = await pending;
+        const affirmative = context.POPUP_RESULT?.AFFIRMATIVE;
+        return result === true || (affirmative != null && result === affirmative);
+      } finally { release?.(); }
     }
     return window.confirm(`确认替换 ${count} 处内容吗？`);
   }
@@ -676,7 +723,7 @@ export function installGlobalSearch() {
     const query = String($panel.find('.qjs-search-query').val() ?? '').trim();
     const replacement = String($panel.find('.qjs-search-replacement').val() ?? '');
     if (!query) { setStatus('请先在搜索框输入要查找的文字。', 'warning'); return; }
-    if (!state.lastSearch || state.lastSearch.replaceableResultCount <= 0) {
+    if (!state.lastSearch || state.lastSearch.replaceableMatchCount <= 0) {
       setStatus('请先点击“搜索”，并确认至少找到一条可精确替换的结果。', 'warning');
       return;
     }
@@ -687,7 +734,7 @@ export function installGlobalSearch() {
     }
     setBusy(true);
     setStatus('正在核对可替换内容…');
-    let saved = 0;
+    let saved = 0, replaced = 0;
     try {
       const matcher = $panel.find('.qjs-search-fuzzy').prop('checked') ? fuzzyScore : exactScore;
       const {results} = await collectMatches(true, matcher);
@@ -790,7 +837,7 @@ export function installGlobalSearch() {
       }
       state.cache.clear();
       notify(`已替换 ${count} 处内容`, 'success');
-      setStatus(`替换完成：共修改 ${count} 处。`, 'success');
+      replaced = count;
     } catch (error) {
       if (signal.aborted) return;
       state.cache.clear();
@@ -799,6 +846,7 @@ export function installGlobalSearch() {
       setStatus(message, 'error');
       notify(message, 'error');
     } finally { if (!signal.aborted) setBusy(false); }
+    if (replaced && !signal.aborted) await runSearch(false, replaced);
   }
 
   async function ensureMessageIsVisible(messageId) {
@@ -861,18 +909,42 @@ export function installGlobalSearch() {
     markTarget($entry[0], 'qjs-search-target-entry');
   }
 
-  async function openResult(result) {
+  function showDetail(result, trigger) {
+    const detail = hostDocument.getElementById(DETAIL_ID);
+    const list = hostDocument.querySelector('#' + PANEL_ID + ' .qjs-search-dialog');
+    listScroll = list.querySelector('.qjs-search-body').scrollTop;
+    list.hidden = true;
+    detail.hidden = false;
+    detailTrigger = trigger;
+    detail.querySelector('.qjs-search-detail-title').textContent = result.recordType === 'preset' ? result.speaker : result.ownerName;
+    detail.querySelector('.qjs-search-detail-meta').textContent = result.recordType === 'preset'
+      ? `${result.ownerName} · ${result.fieldLabel}` : result.fieldLabel;
+    detail.querySelector('.qjs-search-detail-body').innerHTML = highlightSearchText(result.text, result.matchedTerms);
+    detail.querySelector('.qjs-search-detail-scroll').scrollTop = 0;
+    detail.querySelector('.qjs-search-detail-close').focus({ preventScroll: true });
+  }
+
+  function closeDetail() {
+    const detail = hostDocument.getElementById(DETAIL_ID);
+    if (!detail || detail.hidden) return false;
+    detail.hidden = true;
+    detail.querySelector('.qjs-search-detail-body').replaceChildren();
+    const list = hostDocument.querySelector('#' + PANEL_ID + ' .qjs-search-dialog');
+    list.hidden = false;
+    list.querySelector('.qjs-search-body').scrollTop = listScroll;
+    detailTrigger?.focus({ preventScroll: true });
+    detailTrigger = null;
+    return true;
+  }
+
+  async function openResult(result, trigger) {
     if (!result || state.busy) return;
+    if (result.recordType === 'preset' || result.recordType === 'user') {
+      showDetail(result, trigger);
+      return;
+    }
     setBusy(true);
     try {
-      if (result.recordType === 'preset' || result.recordType === 'user') {
-        const context = getContext();
-        const title = result.ownerName + ' · ' + result.speaker + ' · ' + result.fieldLabel;
-        if (context.callGenericPopup && context.POPUP_TYPE) {
-          await context.callGenericPopup('<strong>' + escapeHtml(title) + '</strong><p style="white-space:pre-wrap;text-align:start">' + escapeHtml(result.text) + '</p>', context.POPUP_TYPE.TEXT);
-        } else window.alert(title + '\n\n' + result.text);
-        return;
-      }
       if (result.recordType === 'worldbook') {
         await openWorldbookResult(result);
         notify(`已定位到 UID ${result.uid}`, 'success');
@@ -910,93 +982,118 @@ export function installGlobalSearch() {
   }
 
   function installStyles() {
-    if ($host(`#${STYLE_ID}`).length) return;
-    $host('head').append(`<style id="${STYLE_ID}">
-      #${PANEL_ID}{position:fixed;inset:0;z-index:1000000;display:none;align-items:center;justify-content:center;box-sizing:border-box;padding:18px;color:var(--SmartThemeBodyColor,#eee);font-family:var(--mainFontFamily,sans-serif);font-size:var(--mainFontSize,15px);background:rgba(0,0,0,.68);backdrop-filter:blur(3px);overscroll-behavior:contain}#${PANEL_ID}.is-open{display:flex}#${PANEL_ID} *{box-sizing:border-box}#${PANEL_ID} button,#${PANEL_ID} input{font:inherit}
-      #${PANEL_ID} .qjs-search-dialog{width:min(940px,96vw);height:min(860px,94vh);display:block;overflow-y:auto;overscroll-behavior:contain;background:var(--SmartThemeBlurTintColor,#202124);border:1px solid var(--SmartThemeBorderColor,#666);border-radius:16px;box-shadow:0 22px 70px rgba(0,0,0,.45)}#${PANEL_ID} .qjs-search-header{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--SmartThemeBorderColor)}#${PANEL_ID} .qjs-search-title{flex:1;font-size:calc(var(--mainFontSize,15px)*1.08);font-weight:700}#${PANEL_ID} .qjs-search-close{width:38px;height:38px;border:0;border-radius:9px;color:inherit;background:transparent;cursor:pointer;font-size:calc(var(--mainFontSize,15px)*1.35)}
-      #${PANEL_ID} .qjs-search-controls{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:9px;padding:12px 14px 7px}#${PANEL_ID} input[type=text],#${PANEL_ID} input[type=number]{width:100%;min-width:0;height:42px;border:1px solid var(--SmartThemeBorderColor,#666);border-radius:10px;color:inherit;background:var(--SmartThemeBlurTintColor,#202124);padding:0 12px}#${PANEL_ID} .qjs-search-search-button,#${PANEL_ID} .qjs-search-scope-clear,#${PANEL_ID} .qjs-search-picker-done,#${PANEL_ID} .qjs-search-replace-button,#${PANEL_ID} .qjs-search-refresh-button,#${PANEL_ID} .qjs-search-more-button,#${PANEL_ID} .qjs-search-jump-button,#${PANEL_ID} .qjs-search-bottom-button{border:1px solid var(--SmartThemeBorderColor);border-radius:10px;color:var(--SmartThemeBodyColor);background:var(--SmartThemeQuoteColor);cursor:pointer;padding:0 15px;font-weight:700;min-height:40px}#${PANEL_ID} button:disabled{opacity:.55;cursor:wait}
-      #${PANEL_ID} .qjs-search-scope-row{display:grid;grid-template-columns:minmax(0,1fr) 40px;align-items:start;gap:6px;margin:0 14px 7px}#${PANEL_ID} .qjs-search-scope-box{border:1px solid color-mix(in srgb,var(--SmartThemeBorderColor) 68%,transparent);border-radius:12px;overflow:hidden;background:color-mix(in srgb,var(--SmartThemeBlurTintColor,#202124) 90%,white 3%)}#${PANEL_ID} .qjs-search-scope-box summary{display:flex;align-items:center;min-height:44px;padding:9px 14px;list-style:none;cursor:pointer;font-weight:700;user-select:none;background:color-mix(in srgb,var(--SmartThemeBodyColor,#eee) 12%,var(--SmartThemeBlurTintColor,#202124));box-shadow:inset 0 1px 0 rgba(255,255,255,.16),inset 0 -2px 0 rgba(0,0,0,.18)}
-      #${PANEL_ID} .qjs-search-scope-box summary::-webkit-details-marker{display:none}
-      #${PANEL_ID} .qjs-search-scope-box summary:focus-visible{outline:2px solid var(--SmartThemeQuoteColor,#e5bb72);outline-offset:-3px}
-      #${PANEL_ID} .qjs-search-scope-box summary:hover{background:color-mix(in srgb,var(--SmartThemeBodyColor,#eee) 19%,var(--SmartThemeBlurTintColor,#202124))}
-      #${PANEL_ID} .qjs-search-scope-box[open]>summary,#${PANEL_ID} .qjs-search-scope-box summary:active{background:color-mix(in srgb,var(--SmartThemeQuoteColor,#e5bb72) 18%,var(--SmartThemeBlurTintColor,#202124));box-shadow:inset 3px 0 var(--SmartThemeQuoteColor,#e5bb72),inset 0 -1px var(--SmartThemeBorderColor,#666)}
-      #${PANEL_ID} .qjs-search-scope-grid{display:flex;flex-wrap:wrap;gap:9px 15px;padding:11px 12px 12px}#${PANEL_ID} .qjs-search-toggle{display:inline-flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap}#${PANEL_ID} .qjs-search-field-options{display:flex;flex-wrap:wrap;gap:8px 15px;min-width:0;margin:0 12px 12px;padding:6px 0 0;border:0;border-top:1px solid var(--SmartThemeBorderColor,#666)}#${PANEL_ID} .qjs-search-field-options legend{padding:0 6px 0 0;font-weight:600}
-      #${PANEL_ID} .qjs-search-options{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:3px 14px 8px;font-size:calc(var(--mainFontSize,15px)*.9)}#${PANEL_ID} .qjs-search-refresh-button{margin-left:auto;padding:3px 11px;background:transparent;font-weight:500}#${PANEL_ID} .qjs-search-replace-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;padding:7px 14px;border-top:1px solid color-mix(in srgb,var(--SmartThemeBorderColor) 55%,transparent)}#${PANEL_ID} .qjs-search-replace-row label{font-weight:700;white-space:nowrap}#${PANEL_ID} .qjs-search-replace-button{background:#9d493f}
-      #${PANEL_ID} .qjs-search-jumpbar{display:grid;grid-template-columns:auto minmax(100px,150px) auto auto;align-items:center;gap:8px;padding:7px 14px;border-top:1px solid color-mix(in srgb,var(--SmartThemeBorderColor) 55%,transparent)}#${PANEL_ID} .qjs-search-jump-label{font-weight:700;white-space:nowrap}#${PANEL_ID} .qjs-search-bottom-button{background:transparent;font-weight:500}#${PANEL_ID} .qjs-search-status{min-height:28px;padding:7px 14px;font-size:calc(var(--mainFontSize,15px)*.9);opacity:.82;border-block:1px solid color-mix(in srgb,var(--SmartThemeBorderColor) 55%,transparent)}#${PANEL_ID} .qjs-search-status[data-kind=error]{color:#ff8c8c;opacity:1}#${PANEL_ID} .qjs-search-status[data-kind=success]{color:#8de0aa;opacity:1}#${PANEL_ID} .qjs-search-status[data-kind=warning]{color:#ffd382;opacity:1}
-      #${PANEL_ID} .qjs-search-spinner{display:none;margin-right:6px;animation:qjs-search-spin .8s linear infinite}#${PANEL_ID} .qjs-search-results{padding:9px 12px 12px}#${PANEL_ID} .qjs-search-result{display:block;width:100%;margin:0 0 8px;padding:11px 13px;text-align:left;color:inherit;background:color-mix(in srgb,var(--SmartThemeBlurTintColor,#202124) 84%,white 4%);border:1px solid color-mix(in srgb,var(--SmartThemeBorderColor,#666) 75%,transparent);border-radius:11px;cursor:pointer;touch-action:manipulation}#${PANEL_ID} .qjs-search-result:hover{border-color:var(--SmartThemeQuoteColor);transform:translateY(-1px)}#${PANEL_ID} .qjs-search-result-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px}#${PANEL_ID} .qjs-search-result-head>span{opacity:.72;font-size:calc(var(--mainFontSize,15px)*.84)}#${PANEL_ID} .qjs-search-score{margin-left:auto;color:var(--SmartThemeQuoteColor);opacity:1!important}#${PANEL_ID} .qjs-search-result-meta{display:block;font-size:calc(var(--mainFontSize,15px)*.8);opacity:.62;margin-bottom:7px}#${PANEL_ID} .qjs-search-snippet{display:block;line-height:1.55;overflow-wrap:anywhere}#${PANEL_ID} mark{color:#1d1700;background:#ffd85a;border-radius:3px;padding:0 2px}#${PANEL_ID} .qjs-search-empty{display:grid;place-items:center;min-height:130px;text-align:center;opacity:.62}#${PANEL_ID} .qjs-search-footer{padding:0 12px 10px;text-align:center}#${PANEL_ID} .qjs-search-more-button{background:transparent}.qjs-search-target-message,.qjs-search-target-entry{animation:qjs-search-highlight 2.6s ease-out!important}@keyframes qjs-search-spin{to{transform:rotate(360deg)}}@keyframes qjs-search-highlight{0%,35%{box-shadow:0 0 0 3px #ffd85a,0 0 28px rgba(255,216,90,.65)}100%{box-shadow:none}}
-      #${PANEL_ID} .qjs-search-scope-section{min-width:0}#${PANEL_ID} .qjs-search-scope-title{display:list-item;margin:0 14px 6px;padding:8px 0;font-weight:700;cursor:pointer;user-select:none}#${PANEL_ID} dialog.qjs-search-picker{position:fixed;inset:0;margin:auto;width:min(460px,92vw);height:fit-content;max-height:80dvh;padding:16px;border:1px solid var(--SmartThemeBorderColor,#666);border-radius:14px;color:inherit;background:var(--SmartThemeBlurTintColor,#202124);font:inherit}
-      #${PANEL_ID} .qjs-search-picker[open]{display:flex;flex-direction:column;gap:12px}
-      #${PANEL_ID} .qjs-search-picker::backdrop{background:rgba(0,0,0,.55)}
-      #${PANEL_ID} .qjs-search-picker h3,#${PANEL_ID} .qjs-search-picker p{margin:0}
-      #${PANEL_ID} .qjs-search-picker-list{overflow:auto;min-height:0;overscroll-behavior:contain}
-      #${PANEL_ID} .qjs-search-picker-list label{display:flex;align-items:center;gap:8px;min-height:38px;overflow-wrap:anywhere;cursor:pointer}
-      #${PANEL_ID} .qjs-search-picker-list label[hidden]{display:none}
-      #${PANEL_ID} .qjs-search-picker-done{display:inline-grid;place-items:center;width:44px;height:44px;padding:0}
-      #${PANEL_ID} .qjs-search-scope-clear{display:grid;place-items:center;width:40px;height:40px;margin:2px 0 0;padding:0}
-      #${PANEL_ID} .qjs-search-picker footer{display:flex;align-items:center;justify-content:space-between}
-      #${PANEL_ID} .qjs-search-picker-open{color:inherit;background:transparent;padding:5px 12px;border:1px solid var(--SmartThemeBorderColor,#666);border-radius:8px;cursor:pointer}
-      #${PANEL_ID} .qjs-search-filters{padding:0 14px}
-      #${PANEL_ID} .qjs-search-filter-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:8px;margin:0 0 7px}
-      #${PANEL_ID} .qjs-search-filter-row.is-disabled{filter:grayscale(1);opacity:.6}
-      #${PANEL_ID} .qjs-search-filter-add,#${PANEL_ID} .qjs-search-filter-row button{width:40px;height:40px;border:1px solid var(--SmartThemeBorderColor);border-radius:9px;background:transparent;color:inherit;cursor:pointer}
-      @media(max-width:650px){#${PANEL_ID}{padding:0;align-items:stretch;background:var(--SmartThemeBlurTintColor,#202124)}#${PANEL_ID} .qjs-search-dialog{width:100%;max-width:none;height:100vh;height:100dvh;max-height:none;border:0;border-radius:0;padding-top:env(safe-area-inset-top,0);padding-bottom:env(safe-area-inset-bottom,0)}#${PANEL_ID} .qjs-search-header{padding:6px 10px}#${PANEL_ID} .qjs-search-close{width:44px;height:44px}#${PANEL_ID} .qjs-search-controls{grid-template-columns:minmax(0,1fr) auto 74px;padding:8px 9px 6px}#${PANEL_ID} .qjs-search-scope-row{margin:0 9px 6px}#${PANEL_ID} .qjs-search-scope-box summary{min-height:44px;padding:8px 11px}#${PANEL_ID} .qjs-search-scope-grid{gap:8px 12px;padding:10px 11px}#${PANEL_ID} .qjs-search-toggle{white-space:normal;min-height:25px}#${PANEL_ID} .qjs-search-options{padding:2px 10px 7px;gap:7px}#${PANEL_ID} .qjs-search-options .qjs-search-hint{display:none}#${PANEL_ID} .qjs-search-refresh-button{min-height:38px}#${PANEL_ID} .qjs-search-replace-row{grid-template-columns:minmax(0,1fr) auto;padding:6px 9px}#${PANEL_ID} .qjs-search-replace-row label{display:none}#${PANEL_ID} .qjs-search-jumpbar{grid-template-columns:minmax(0,1fr) auto auto;padding:6px 9px}#${PANEL_ID} .qjs-search-jump-label{display:none}#${PANEL_ID} .qjs-search-status{padding:6px 10px}#${PANEL_ID} .qjs-search-results{padding:7px 8px 10px;-webkit-overflow-scrolling:touch}#${PANEL_ID} .qjs-search-result{padding:10px;min-height:44px}#${PANEL_ID} .qjs-search-score{margin-left:0}}@media(max-width:650px) and (orientation:landscape){#${PANEL_ID} .qjs-search-dialog{padding-left:env(safe-area-inset-left,0);padding-right:env(safe-area-inset-right,0)}}
-      #${PANEL_ID} .qjs-search-filter-row>.qjs-search-scope-section{grid-column:1/-1}
-      #${PANEL_ID}{margin:0;border:0;max-width:none;max-height:none;overflow:hidden}
-      #${PANEL_ID}::backdrop{background:transparent}
-      #${PANEL_ID} .qjs-search-dialog{max-height:100%}
-      @media(prefers-reduced-motion:reduce){.qjs-search-target-message,.qjs-search-target-entry{animation:none!important}}
-    </style>`);
+    if (hostDocument.getElementById(STYLE_ID)) return;
+    const style = hostDocument.createElement('style');
+    style.id = STYLE_ID;
+    style.textContent = globalSearchCss;
+    hostDocument.head.append(style);
   }
 
   function installPanel() {
     installStyles();
     if ($host(`#${PANEL_ID}`).length) return;
     $host('body').append(`<dialog id="${PANEL_ID}" aria-label="全局搜索与替换"><section class="qjs-search-dialog">
-      <header class="qjs-search-header"><div class="qjs-search-title">全局搜索与替换</div><button class="qjs-search-close" type="button" aria-label="关闭">×</button></header>
-      <div class="qjs-search-controls"><input class="qjs-search-query" type="text" aria-label="搜索关键词" placeholder="输入关键词或词组…" autocomplete="off"><button class="qjs-search-filter-add" type="button" title="添加关键词" aria-label="添加关键词">＋</button><button class="qjs-search-search-button" type="button"><span class="qjs-search-spinner" aria-hidden="true">◌</span>搜索</button></div>
+      <header class="qjs-search-header"><h2 class="qjs-search-title">全局搜索与替换</h2><button class="qjs-search-close" type="button" aria-label="关闭"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></header>
+      <div class="qjs-search-body">
+      <div class="qjs-search-controls"><input class="qjs-search-query" type="text" aria-label="搜索关键词" placeholder="输入关键词或词组…" autocomplete="off"><button class="qjs-search-search-button" type="button"><span class="qjs-search-spinner" aria-hidden="true">◌</span>搜索</button></div>
 
-      <details class="qjs-search-scope-section qjs-search-main-scope" aria-label="搜索范围"><summary class="qjs-search-scope-title">主关键词的搜索范围</summary>
-        <div class="qjs-search-scope-row"><details class="qjs-search-scope-box"><summary>角色卡</summary><div class="qjs-search-scope-grid">
+      <div class="qjs-search-actions">
+      <details class="qjs-search-disclosure qjs-search-scope-section qjs-search-main-scope" aria-label="搜索范围">
+        <summary><span class="qjs-search-scope-title">搜索范围</span><span class="qjs-search-scope-summary"></span></summary>
+        <div class="qjs-search-disclosure-body qjs-search-scope-groups">
+        <div class="qjs-search-scope-row"><fieldset class="qjs-search-scope-box"><legend>聊天与角色卡</legend><div class="qjs-search-scope-grid">
           <label class="qjs-search-toggle"><input class="qjs-search-scope" value="current-chat" type="checkbox" checked> 当前聊天</label>
           <label class="qjs-search-toggle"><input class="qjs-search-scope" value="character-chats" type="checkbox"> 当前角色全部聊天</label>
           <label class="qjs-search-toggle"><input class="qjs-search-scope" value="all-chats" type="checkbox"> 全部角色与群聊</label>
           <label class="qjs-search-toggle"><input class="qjs-search-scope" value="character-cards" type="checkbox"> 全部角色卡</label>
           <button class="qjs-search-picker-open" data-kind="card" type="button" aria-haspopup="dialog">选择角色卡<span>（可多选）</span></button>
-          </div></details></div>
-        <div class="qjs-search-scope-row"><details class="qjs-search-scope-box"><summary>User</summary><div class="qjs-search-scope-grid">
+          </div></fieldset></div>
+        <div class="qjs-search-scope-row"><fieldset class="qjs-search-scope-box"><legend>User</legend><div class="qjs-search-scope-grid">
           <label class="qjs-search-toggle"><input class="qjs-search-scope" value="user-name" type="checkbox"> User 名称</label>
           <label class="qjs-search-toggle"><input class="qjs-search-scope" value="user-description" type="checkbox"> User 设定</label>
           <button class="qjs-search-picker-open" data-kind="user" type="button" aria-haspopup="dialog">选择 User<span>（可多选）</span></button>
-        </div></details></div>
-        <div class="qjs-search-scope-row"><details class="qjs-search-scope-box"><summary>世界书</summary><div class="qjs-search-scope-grid">
+        </div></fieldset></div>
+        <div class="qjs-search-scope-row"><fieldset class="qjs-search-scope-box"><legend>世界书</legend><div class="qjs-search-scope-grid">
           <label class="qjs-search-toggle"><input class="qjs-search-scope" value="current-worldbooks" type="checkbox"> 当前/绑定世界书</label>
           <label class="qjs-search-toggle"><input class="qjs-search-scope" value="global-worldbooks" type="checkbox"> 全局启用世界书</label>
           <label class="qjs-search-toggle"><input class="qjs-search-scope" value="all-worldbooks" type="checkbox"> 全部世界书</label>
           <button class="qjs-search-picker-open" data-kind="world" type="button" aria-haspopup="dialog">选择世界书<span>（可多选）</span></button>
           </div>
-          <fieldset class="qjs-search-field-options"><legend>查找范围</legend><label class="qjs-search-toggle"><input class="qjs-search-world-field" value="name" type="checkbox"> 条目名称</label><label class="qjs-search-toggle"><input class="qjs-search-world-field" value="content" type="checkbox"> 条目内容</label></fieldset>
-        </details></div>
-        <div class="qjs-search-scope-row"><details class="qjs-search-scope-box"><summary>预设</summary><div class="qjs-search-scope-grid">
+          <fieldset class="qjs-search-field-options"><legend>查找范围</legend><label class="qjs-search-toggle"><input class="qjs-search-world-field" value="name" type="checkbox"> 条目名称</label><label class="qjs-search-toggle"><input class="qjs-search-world-field" value="content" type="checkbox" checked> 条目内容</label></fieldset>
+        </fieldset></div>
+        <div class="qjs-search-scope-row"><fieldset class="qjs-search-scope-box"><legend>预设</legend><div class="qjs-search-scope-grid">
           <label class="qjs-search-toggle"><input class="qjs-search-scope" value="current-preset" type="checkbox"> 当前预设</label>
           <label class="qjs-search-toggle"><input class="qjs-search-scope" value="all-presets" type="checkbox"> 全部预设</label>
           <button class="qjs-search-picker-open" data-kind="preset" type="button" aria-haspopup="dialog">选择预设<span>（可多选）</span></button>
           </div>
-          <fieldset class="qjs-search-field-options"><legend>查找范围</legend><label class="qjs-search-toggle"><input class="qjs-search-preset-field" value="name" type="checkbox"> 条目名称</label><label class="qjs-search-toggle"><input class="qjs-search-preset-field" value="content" type="checkbox"> 条目内容</label></fieldset>
-        </details></div>
+          <fieldset class="qjs-search-field-options"><legend>查找范围</legend><label class="qjs-search-toggle"><input class="qjs-search-preset-field" value="name" type="checkbox"> 条目名称</label><label class="qjs-search-toggle"><input class="qjs-search-preset-field" value="content" type="checkbox" checked> 条目内容</label></fieldset>
+        </fieldset></div>
+        </div>
         ${Object.keys(pickerTitles).map(pickerMarkup).join('')}
-      </details><div class="qjs-search-filters"></div>
-      <div class="qjs-search-options"><label class="qjs-search-toggle"><input class="qjs-search-fuzzy" type="checkbox"> 模糊匹配</label><span class="qjs-search-hint">容许少量错字、漏字或多字；替换只处理精确匹配。</span><button class="qjs-search-refresh-button" type="button">↻ 重新读取</button></div>
-      <div class="qjs-search-replace-row"><label for="${PANEL_ID}-replacement">替换为</label><input id="${PANEL_ID}-replacement" class="qjs-search-replacement" type="text" placeholder="替换文字（留空表示删除）"><button class="qjs-search-replace-button" type="button" disabled>替换</button></div>
-      <div class="qjs-search-jumpbar"><label class="qjs-search-jump-label" for="${PANEL_ID}-floor">快速跳转</label><input id="${PANEL_ID}-floor" class="qjs-search-floor" type="number" min="0" step="1" inputmode="numeric" placeholder="目标楼层"><button class="qjs-search-jump-button" type="button">前往</button><button class="qjs-search-bottom-button" type="button">↓ 回底</button></div>
-      <div class="qjs-search-status" aria-live="polite">选择范围并输入关键词。</div><div class="qjs-search-results"><div class="qjs-search-empty">搜索结果会显示在这里。</div></div><footer class="qjs-search-footer"><button class="qjs-search-more-button" type="button" style="display:none">显示更多</button></footer>
+      </details>
+      <details class="qjs-search-disclosure qjs-search-options-panel">
+        <summary><span>搜索选项</span><span class="qjs-search-options-summary"></span></summary>
+        <div class="qjs-search-disclosure-body">
+          <div class="qjs-search-options">
+            <label class="qjs-search-toggle"><input class="qjs-search-fuzzy" type="checkbox"> 模糊匹配</label>
+            <button class="qjs-search-refresh-button" type="button">重新读取</button>
+          </div>
+          <div class="qjs-search-filters"></div>
+          <button class="qjs-search-filter-add" type="button"><i class="fa-solid fa-plus" aria-hidden="true"></i> 添加关键词</button>
+        </div>
+      </details>
+      <details class="qjs-search-disclosure qjs-search-replace-panel">
+        <summary><span>批量替换</span><span class="qjs-search-replace-summary"></span></summary>
+        <div class="qjs-search-disclosure-body">
+          <div class="qjs-search-replace-help" id="qjs-search-replace-help"></div>
+          <div class="qjs-search-replace-row">
+            <input class="qjs-search-replacement" type="text" aria-label="替换为" aria-describedby="qjs-search-replace-help" placeholder="替换为">
+            <button class="qjs-search-replace-button" type="button" disabled>替换</button>
+          </div>
+        </div>
+      </details>
+      </div>
+      <div class="qjs-search-status" role="status" aria-live="polite">输入关键词开始搜索。</div>
+      <div class="qjs-search-results" aria-label="搜索结果"></div>
+      <footer class="qjs-search-footer"><button class="qjs-search-more-button" type="button" hidden>显示更多</button></footer>
+      <details class="qjs-search-disclosure qjs-search-navigation">
+        <summary><span>楼层跳转</span></summary>
+        <div class="qjs-search-disclosure-body qjs-search-jumpbar">
+          <input class="qjs-search-floor" type="number" min="0" step="1" inputmode="numeric" aria-label="目标楼层" placeholder="目标楼层">
+          <button class="qjs-search-jump-button" type="button">前往</button>
+          <button class="qjs-search-bottom-button" type="button">回底</button>
+        </div>
+      </details>
+      </div>
+    </section>
+    <section class="qjs-search-detail" id="${DETAIL_ID}" aria-labelledby="${DETAIL_ID}-title" hidden>
+      <header class="qjs-search-detail-header"><button type="button" class="qjs-search-detail-close"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> 返回结果</button></header>
+      <div class="qjs-search-detail-scroll">
+        <h2 class="qjs-search-detail-title" id="${DETAIL_ID}-title"></h2>
+        <div class="qjs-search-detail-meta"></div>
+        <div class="qjs-search-detail-body"></div>
+      </div>
     </section></dialog>`);
     const $document = $(hostDocument);
     const panel = hostDocument.getElementById(PANEL_ID);
-    panel.addEventListener('cancel', event => { event.preventDefault(); closePanel(); }, { signal });
+    panel.addEventListener('cancel', event => {
+      event.preventDefault();
+      if (!closeDetail()) closePanel();
+    }, { signal });
+    panel.addEventListener('close', () => {
+      if (panel.classList.contains('is-open')) closePanel();
+    }, { signal });
+    panel.querySelector('.qjs-search-detail-close').addEventListener('click', closeDetail, { signal });
+    panel.addEventListener('toggle', event => {
+      const disclosure = event.target;
+      if (!disclosure.open || !disclosure.matches('.qjs-search-disclosure')) return;
+      for (const sibling of panel.querySelectorAll('.qjs-search-disclosure[open]')) {
+        if (sibling !== disclosure) sibling.open = false;
+      }
+    }, {capture: true, signal});
     const mainScope = panel.querySelector('.qjs-search-main-scope');
     function bindScope(root) {
       for (const box of root.querySelectorAll('.qjs-search-scope-box')) {
-        updateScopeCount(box);
         box.addEventListener('change', () => updateScopeCount(box));
         const kind = box.querySelector('.qjs-search-picker-open').dataset.kind;
         const dialog = root.querySelector('dialog[data-kind="' + kind + '"]');
@@ -1005,9 +1102,10 @@ export function installGlobalSearch() {
         clear.className = 'qjs-search-scope-clear';
         clear.title = '清除' + pickerTitles[kind] + '的已选项';
         clear.setAttribute('aria-label', clear.title);
-        clear.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6.5 6.5l11 11 M17.5 6.5l-11 11"/></svg>';
+        clear.textContent = '清除';
         clear.addEventListener('click', () => clearScopeSelection(box, dialog));
-        box.after(clear);
+        box.append(clear);
+        updateScopeCount(box);
       }
       for (const button of root.querySelectorAll('.qjs-search-picker-open')) {
         button.addEventListener('click', () => refreshPicker(root, button.dataset.kind, true));
@@ -1022,7 +1120,9 @@ export function installGlobalSearch() {
       }
     }
     const emptyScope = mainScope.cloneNode(true);
+    emptyScope.querySelectorAll('.qjs-search-scope').forEach(input => { input.checked = false; });
     bindScope(mainScope);
+    updateSearchSummaries();
 
     $document.on(`click.${SCRIPT_KEY}`, `#${PANEL_ID} .qjs-search-filter-add`, () => {
       const $row = $('<div class="qjs-search-filter-row">', hostDocument).html(`
@@ -1030,12 +1130,13 @@ export function installGlobalSearch() {
         <button class="qjs-search-filter-toggle" type="button" title="禁用条件" aria-label="禁用条件"><i class="fa-solid fa-ban" aria-hidden="true"></i></button>
         <button class="qjs-search-filter-delete" type="button" title="删除条件" aria-label="删除条件"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>`);
       const scope = emptyScope.cloneNode(true);
-      scope.classList.remove('qjs-search-main-scope');
+      scope.classList.remove('qjs-search-main-scope', 'qjs-search-disclosure');
       scope.open = false;
-      scope.querySelector('summary').textContent = '此关键词的搜索范围';
-      scope.querySelectorAll('details').forEach(box => { box.open = false; });
+      scope.setAttribute('aria-label', '筛选关键词的搜索范围');
+      scope.querySelector('.qjs-search-scope-title').textContent = '单独设置范围';
       $row.append(scope).appendTo($host(`#${PANEL_ID} .qjs-search-filters`));
       bindScope(scope);
+      updateSearchSummaries();
       $row.find('.qjs-search-filter').trigger('focus');
     });
     $document.on(`click.${SCRIPT_KEY}`, `#${PANEL_ID} .qjs-search-filter-toggle`, event => {
@@ -1052,7 +1153,6 @@ export function installGlobalSearch() {
       invalidateLastSearch();
     });
     $document.on(`click.${SCRIPT_KEY}`, `#${PANEL_ID} .qjs-search-close`, closePanel);
-    $document.on(`click.${SCRIPT_KEY}`, `#${PANEL_ID}`, event => { if (event.target.id === PANEL_ID) closePanel(); });
     $document.on(`click.${SCRIPT_KEY}`, `#${PANEL_ID} .qjs-search-search-button`, () => runSearch(false));
     $document.on(`click.${SCRIPT_KEY}`, `#${PANEL_ID} .qjs-search-refresh-button`, () => runSearch(true));
     $document.on(`click.${SCRIPT_KEY}`, `#${PANEL_ID} .qjs-search-replace-button`, runReplace);
@@ -1061,8 +1161,14 @@ export function installGlobalSearch() {
     $document.on(`click.${SCRIPT_KEY}`, `#${PANEL_ID} .qjs-search-bottom-button`, jumpToBottom);
     $document.on(`keydown.${SCRIPT_KEY}`, `#${PANEL_ID} .qjs-search-query,#${PANEL_ID} .qjs-search-filter`, event => { if (event.key === 'Enter' && !event.originalEvent?.isComposing) runSearch(false); });
     $document.on(`keydown.${SCRIPT_KEY}`, `#${PANEL_ID} .qjs-search-floor`, event => { if (event.key === 'Enter') jumpToFloor(); });
-    $document.on(`click.${SCRIPT_KEY}`, `#${PANEL_ID} .qjs-search-result`, event => openResult(state.results[Number($(event.currentTarget).attr('data-result-index'))]));
-    $document.on(`click.${SCRIPT_KEY}`, `#${PANEL_ID} .qjs-search-more-button`, () => { state.displayLimit += RESULT_LIMIT_STEP; renderResults(); });
+    $document.on(`click.${SCRIPT_KEY}`, `#${PANEL_ID} .qjs-search-result`, ({currentTarget}) =>
+      openResult(state.results[Number(currentTarget.dataset.resultIndex)], currentTarget));
+    $document.on(`click.${SCRIPT_KEY}`, `#${PANEL_ID} .qjs-search-more-button`, () => {
+      const start = state.displayLimit;
+      state.displayLimit += RESULT_LIMIT_STEP;
+      renderResults(start);
+      panel.querySelector(`[data-result-index="${start}"]`)?.focus({ preventScroll: true });
+    });
   }
 
   async function openPanel() {
@@ -1084,6 +1190,12 @@ export function installGlobalSearch() {
       resize();
       panel.showModal();
       panel.classList.add('is-open');
+      const release = Array.from(panel.children, surface => bindOutsideClose({
+        target: panel, panel: surface, nativeDialog: true,
+        canClose: () => !surface.hidden && !panel.querySelector('dialog[open]'),
+        close: () => { if (!closeDetail()) closePanel(); },
+      }));
+      releaseBackdrop = () => release.forEach(stop => stop());
       $host('#' + PANEL_ID + ' .qjs-search-close').get(0)?.focus({ preventScroll: true });
       const last = getLastMessageId();
       $host('#' + PANEL_ID + ' .qjs-search-floor').attr('max', last)
@@ -1099,8 +1211,11 @@ export function installGlobalSearch() {
   }
 
   function closePanel() {
+    releaseBackdrop?.();
+    releaseBackdrop = null;
     viewportListeners?.abort();
     viewportListeners = null;
+    closeDetail();
     for (const picker of $host('#' + PANEL_ID + ' dialog[open]')) picker.close();
     const panel = hostDocument.getElementById(PANEL_ID);
     panel?.classList.remove('is-open');
@@ -1112,10 +1227,10 @@ export function installGlobalSearch() {
   const entry = hostDocument.createElement('button');
   entry.id = SCRIPT_KEY + '-button';
   entry.type = 'button';
-  entry.className = 'menu_button';
   entry.title = '全局搜索与替换';
   entry.setAttribute('aria-label', entry.title);
   entry.innerHTML = '<i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>';
+  installStyles();
   entry.addEventListener('click', openPanel, { signal });
   hostDocument.getElementById('leftSendForm')?.append(entry);
 
@@ -1132,6 +1247,7 @@ export function installGlobalSearch() {
   cleanup.handleBack = () => {
     const box = hostDocument.getElementById(PANEL_ID);
     if (!box?.classList.contains('is-open')) return false;
+    if (closeDetail()) return true;
     const picker = box.querySelector('dialog[open]');
     if (picker) picker.close();
     else closePanel();
