@@ -1,5 +1,5 @@
-/* 选中文字助手 v1.1.21 by M61, adapted for 千机伞 with permission.
- * https://github.com/m61-oss/tavern-selection-helper/tree/869a0c9f1b9226e20ee896f286f7324430ef8ff1
+/* 选中文字助手 v1.1.23 by M61, adapted for 千机伞 with permission.
+ * https://github.com/m61-oss/tavern-selection-helper/tree/a4afb7f1e
  */
 import { readConfig, writeConfig } from './config.js';
 import { getHost, saveEditedMessage as saveHostMessage } from './host.js';
@@ -45,6 +45,20 @@ import { readChatViewport, readPanelViewport as viewport } from './viewport.js';
   function locateContext(source, shown, from, to) {
     if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to > shown.length || from >= to) return null;
     if (source === shown) return { start: from, end: to };
+    // Try exact paragraph context before the bounded matrix; do not trust the selected text alone.
+    const paragraphStart = from ? shown.lastIndexOf('\n', from - 1) + 1 : 0;
+    const nextBreak = shown.indexOf('\n', to);
+    const paragraphEnd = nextBreak < 0 ? shown.length : nextBreak;
+    for (const radius of [8, 16, 32, 64, 128]) {
+      const left = Math.max(paragraphStart, from - radius), right = Math.min(paragraphEnd, to + radius);
+      if (right - left - (to - from) < 4) continue;
+      const segment = shown.slice(left, right);
+      if (shown.indexOf(segment) !== left || shown.indexOf(segment, left + 1) >= 0) continue;
+      const at = source.indexOf(segment);
+      if (at < 0 || source.indexOf(segment, at + 1) >= 0) continue;
+      const start = at + from - left, end = start + to - from;
+      try { deleteSlice(source, start, end); return { start, end }; } catch { return null; }
+    }
     // Whole-body equality after simple outer tags avoids quadratic alignment
     // for long messages. Never locate a selected substring alone.
     const leading = source.match(/^(?:\s*<\/?[A-Za-z][\w:-]*>\s*)+/)?.[0].length || 0;
@@ -125,7 +139,7 @@ export function installSelectionHelper() {
   const context = getHost;
   let picked = null, pending = null, busy = false, generating = false, frame = 0, disposed = false;
   let inlineEdit = null;
-  let endpointMemory = null;
+  let endpointMemory = null, endpointScrollAt = -Infinity;
   let config = readConfig().selectionHelperOptions;
   config = config && typeof config === 'object' ? config : {};
   config = { deleteEnabled: config.deleteEnabled !== false, replaceEnabled: config.replaceEnabled !== false, editEnabled: config.editEnabled !== false,
@@ -175,11 +189,21 @@ export function installSelectionHelper() {
             backwards ? fixed.startOffset : fixed.endOffset);
           r = s.getRangeAt(0); moving = previous.moving;
         }
+      } else if (startChanged && endChanged && previous.moving && host.performance.now() - endpointScrollAt < 1500 &&
+          !previous.area.contains(r.startContainer) && !previous.area.contains(r.endContainer) &&
+          r.intersectsNode(previous.area)) {
+        // Recover the handles if a chat scroll made the browser select page boundaries.
+        s.setBaseAndExtent(previous.backwards ? old.endContainer : old.startContainer,
+          previous.backwards ? old.endOffset : old.startOffset,
+          previous.backwards ? old.startContainer : old.endContainer,
+          previous.backwards ? old.startOffset : old.endOffset);
+        r = s.getRangeAt(0); moving = previous.moving;
       } else if (!startChanged && !endChanged) moving = previous.moving;
     }
     const currentArea = areaOf(r.startContainer);
     endpointMemory = currentArea && currentArea === areaOf(r.endContainer) ? {
       area: currentArea, range: r.cloneRange(), moving,
+      backwards: same(s.focusNode, s.focusOffset, r.startContainer, r.startOffset),
     } : null;
   }
   const off = [], nodes = [];
@@ -319,7 +343,7 @@ export function installSelectionHelper() {
     #qjs-selection-panel.qjs-selection-picker .qjs-selection-phrase-use{border-color:var(--qjs-selection-border);background:var(--qjs-selection-veil);border-radius:99px}
     #qjs-selection-panel.qjs-selection-picker .qjs-selection-phrase-use:hover{background:var(--qjs-selection-hover);border-color:color-mix(in srgb,var(--qjs-selection-text) 22%,transparent)}
     #qjs-selection-editor input,#qjs-selection-editor textarea{background:var(--qjs-selection-veil);border-color:var(--qjs-selection-border);border-radius:8px}
-    .qjs-selection-inline-input{display:inline;white-space:pre-wrap!important;overflow-wrap:anywhere;outline:2px solid #38bdf8!important;outline-offset:1px!important;box-shadow:0 0 0 4px #14212b!important;border-radius:2px;min-width:1ch;user-select:text!important;-webkit-user-select:text!important}
+    .qjs-selection-inline-input{display:inline;white-space:pre-wrap!important;overflow-wrap:anywhere;outline:1px dashed color-mix(in srgb,var(--SmartThemeQuoteColor,var(--SmartThemeBodyColor,#80bfa5)) 78%,transparent)!important;outline-offset:2px!important;box-shadow:none!important;background:color-mix(in srgb,var(--SmartThemeQuoteColor,var(--SmartThemeBodyColor,#80bfa5)) 9%,transparent)!important;box-decoration-break:clone;-webkit-box-decoration-break:clone;border-radius:4px;min-width:1ch;user-select:text!important;-webkit-user-select:text!important}
     #qjs-selection-inline-actions{position:fixed;z-index:2147483001;display:flex;gap:4px;padding:2px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:6px;background:var(--SmartThemeBlurTintColor,#252525);color:var(--SmartThemeBodyColor,#eee)}
     #qjs-selection-inline-actions[hidden]{display:none!important}
     #qjs-selection-inline-actions button{display:grid;place-items:center;width:30px;height:30px;padding:0;margin:0;border:0;border-radius:4px;background:transparent;color:inherit;font-size:15px;cursor:pointer}
@@ -549,7 +573,7 @@ export function installSelectionHelper() {
     if (inlineEdit) {
       const rect = inlineEdit.input.getBoundingClientRect();
       const bounds = inlineActions.getBoundingClientRect();
-      position(inlineActions, clampPoint(rect.right, rect.bottom + 8, bounds.width, bounds.height, v));
+      position(inlineActions, clampPoint(rect.right - bounds.width, rect.bottom + 8, bounds.width, bounds.height, v));
     }
     // Fixed elements otherwise use the layout viewport, which can extend offscreen
     // when a mobile browser zooms, pans or changes its visible height.
@@ -1058,7 +1082,11 @@ export function installSelectionHelper() {
   function scheduleVisibleUi() {
     if (picked || inlineEdit || pending || panelMode || !notice.hidden) schedule();
   }
-  listen(doc, 'scroll', scheduleVisibleUi, { capture: true, passive: true });
+  listen(doc, 'scroll', event => {
+    const chat = endpointMemory?.area.closest('#chat');
+    if (chat && chat.contains(event.target)) endpointScrollAt = host.performance.now();
+    scheduleVisibleUi();
+  }, { capture: true, passive: true });
   for (const type of ['load', 'transitionend', 'animationend']) {
     listen(doc, type, e => { if (watchedArea && e.target.closest?.('#chat') && canMoveSelection(e.target)) schedule(); }, true);
   }

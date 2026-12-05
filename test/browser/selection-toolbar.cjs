@@ -72,6 +72,48 @@ async function checkTouchReselection(page) {
     assert.deepEqual(offsets, {drag: [1, 8], adjacentWord: [8, 10], newWord: [14, 16]});
 }
 
+async function checkCrossScreenRecovery(page) {
+    const result = await page.evaluate(() => {
+        const chat = document.querySelector("#chat");
+        const text = chat.querySelector(".mes_text p").firstChild;
+        const selection = getSelection();
+        const trigger = () => document.dispatchEvent(new Event("selectionchange"));
+        for (const end of [5, 9]) { selection.setBaseAndExtent(text, end, text, 2); trigger(); }
+        chat.dispatchEvent(new Event("scroll"));
+        selection.setBaseAndExtent(document.body, 0, document.body, document.body.childNodes.length);
+        trigger();
+        return { sameText: selection.anchorNode === text && selection.focusNode === text,
+            anchor: selection.anchorOffset, focus: selection.focusOffset };
+    });
+    assert.deepEqual(result, {sameText: true, anchor: 9, focus: 2});
+}
+
+async function checkReleaseNotes(page) {
+    await page.setViewportSize({width: 320, height: 750});
+    await page.evaluate(async () => {
+        const {mountToolbox} = await import("/src/settings.js");
+        const {homeCss} = await import("/src/home-style.js");
+        const host = document.createElement("div"); host.id = "release-notes-test";
+        host.style.cssText = "position:fixed;z-index:2147483647;inset:0;overflow:auto;--tt-ink:#222;--tt-surface:#f5f5f3;background:#f5f5f3";
+        document.body.append(host);
+        const root = host.attachShadow({mode:"open"});
+        const style = document.createElement("style"); style.textContent = homeCss;
+        const toolbox = document.createElement("div"); root.append(style, toolbox);
+        const noop = () => {};
+        window.notesTest = mountToolbox(toolbox, {apply:noop,manageDock:noop,addDock:noop,revealDock:noop,mountWordCount:noop,openSelectionSettings:noop,openGlobalSearch:noop});
+    });
+    const details = page.locator("#release-notes-test .tool-release-notes");
+    assert.equal(await details.locator(".tool-release-copy").isVisible(), false);
+    await details.locator("summary").press("Enter");
+    assert.equal(await details.locator(".tool-release-copy").isVisible(), true);
+    assert.match(await details.innerText(), /v0\.1\.50/);
+    assert.match(await details.innerText(), /Chat History/);
+    assert.equal(await details.evaluate(el => el.scrollWidth <= el.clientWidth + 2), true);
+    assert.equal(await page.evaluate(() => window.notesTest.handleBack()), true);
+    assert.equal(await details.locator(".tool-release-copy").isVisible(), false);
+    await page.evaluate(() => document.querySelector("#release-notes-test").remove());
+    await page.setViewportSize({width: 390, height: 844});
+}
 async function checkActionSettings(page) {
     await page.evaluate(() => window.cleanup.openSettings());
     const toggles = page.locator('#qjs-selection-toggles label');
@@ -281,6 +323,8 @@ async function run() {
         await page.evaluate(() => { document.querySelectorAll('[data-reflow]').forEach(row => row.remove()); });
         await checkThemedPlacement(page);
         await checkTouchReselection(page);
+        await checkCrossScreenRecovery(page);
+        await checkReleaseNotes(page);
         await checkActionSettings(page);
         assert.deepEqual(errors, []);
         await page.evaluate(() => window.cleanup());

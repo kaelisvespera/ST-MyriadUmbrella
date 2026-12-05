@@ -30,6 +30,14 @@ export const homeCss = `
     .toolbox{--tool-fill:color-mix(in srgb,var(--tt-ink) 5%,var(--tt-surface));--tool-line:color-mix(in srgb,var(--tt-ink) 16%,var(--tt-surface));--tool-soft:color-mix(in srgb,var(--tt-ink) 75%,var(--tt-surface));padding-top:4px;font-size:14px}
     .toolbox:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));align-content:start;align-items:start;gap:16px}
     .toolbox .tool-group{min-width:0}
+    .toolbox .tool-release-notes{grid-column:1/-1}
+    .toolbox details.tool-release-notes>summary{justify-content:flex-start;min-height:44px;padding:8px 12px;font-size:14px;font-weight:650;color:var(--tt-ink)}
+    .toolbox .tool-release-notes>summary:focus-visible{outline:2px solid var(--tt-ink);outline-offset:-3px;border-radius:8px}
+    .toolbox .tool-release-version{margin-inline-start:auto;font-size:12px;font-weight:500;color:var(--tool-soft);font-variant-numeric:tabular-nums}
+    .toolbox .tool-release-copy{display:grid;gap:10px;padding:10px 14px 14px;border-block-start:1px solid var(--tool-line);line-height:1.5;overflow-wrap:anywhere}
+    .toolbox .tool-release-copy h4{margin:0 0 3px;font-size:13px}
+    .toolbox .tool-release-copy ul{margin:0;padding-inline-start:1.25em}
+    .toolbox .tool-release-copy li+li{margin-block-start:3px}
     .toolbox h3{display:flex;align-items:center;gap:8px;margin:0 2px 5px;font-size:12px;font-weight:650;line-height:1.5;color:var(--tool-soft)}
     .toolbox h3 i{width:16px;text-align:center}
     .toolbox .tool-sheet{overflow:hidden;border:1px solid var(--tool-line);border-radius:10px;background:var(--tool-fill)}

@@ -2,11 +2,13 @@ import { readConfig, writeConfig } from './config.js';
 import { mountTimeFormatSettings } from './time-format-settings.js';
 import { getDropdownTheme } from './dropdown-beautify.js';
 import { notify } from './host.js';
+import { releaseNotesHtml } from './release-notes.js';
 import { quickRepliesEnabled, setQuickRepliesEnabled } from './reroll.js';
 
 export function mountToolbox(root, { apply, manageDock, addDock, revealDock, mountWordCount, openSelectionSettings, openGlobalSearch }) {
     root.classList.add('toolbox');
     root.innerHTML = `
+      ${releaseNotesHtml}
       <section class="tool-group" aria-labelledby="tools-chat-title">
         <h3 id="tools-chat-title"><i class="fa-regular fa-comment-dots" aria-hidden="true"></i>生成与回复</h3>
         <div class="tool-sheet">
@@ -198,6 +200,8 @@ export function mountToolbox(root, { apply, manageDock, addDock, revealDock, mou
             root.querySelector('[data-time-format-row]').scrollIntoView({ block: 'start', behavior: 'instant' });
         },
         handleBack() {
+            const releaseNotes = root.querySelector('.tool-release-notes[open]');
+            if (releaseNotes) { releaseNotes.open = false; return true; }
             if (timeActions.open && !timeActions.hidden) {
                 const child = timePanel.querySelector('details[open]');
                 if (child) child.open = false;
