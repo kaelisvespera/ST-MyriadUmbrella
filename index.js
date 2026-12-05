@@ -20,6 +20,8 @@ import { installWordCount } from './src/word-count.js';
 import { installTimeFormat } from './src/time-format.js';
 import { installLorebookEmbed } from './src/lorebook-embed.js';
 import { installSelectionHelper } from './src/selection-helper.js';
+import { installClassCopier } from './src/class-copier.js';
+import { installGlobalSearch } from './src/global-search.js';
 
 export { registerDetailsCollapse } from './src/details-collapse.js';
 
@@ -45,6 +47,8 @@ const optionalTools = {
     timeFormat: config => installTimeFormat(config, document.getElementById('chat'), getHost),
     lorebookEmbed: installLorebookEmbed,
     selectionHelper: installSelectionHelper,
+    classCopier: installClassCopier,
+    globalSearch: installGlobalSearch,
 };
 const activeTools = new Map();
 
@@ -89,11 +93,13 @@ function init() {
         apply,
         mountWordCount: target => activeTools.get('wordCount')?.mountSettings?.(target),
         openSelectionSettings: () => activeTools.get('selectionHelper')?.openSettings(),
+        openGlobalSearch: () => activeTools.get('globalSearch')?.open(),
         manageDock: () => dock ? dock.manage() : notify('先勾选“悬浮球收纳”，再管理收纳。'),
         addDock: () => dock ? dock.pick() : notify('先勾选“悬浮球收纳”，再点选添加。'),
         revealDock: () => dock ? dock.reveal() : notify('先勾选“悬浮球收纳”，再显示收纳球。'),
     });
-    cleanupTauriBack = installTauriBack(() => activeTools.get('selectionHelper')?.handleBack()
+    cleanupTauriBack = installTauriBack(() => activeTools.get('classCopier')?.handleBack()
+        || activeTools.get('globalSearch')?.handleBack() || activeTools.get('selectionHelper')?.handleBack()
         || home?.handleBack() || dock?.handleBack?.());
     commandCleanups.push(registerCommands(), registerChatNavigationCommands(), installSlashCommands(getHost(), [{
         name: 'timeformat', aliases: ['tf'], helpString: '打开千机伞的聊天时间格式设置',

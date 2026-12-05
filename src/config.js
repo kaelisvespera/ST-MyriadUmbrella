@@ -14,7 +14,8 @@ function removeLegacyEye(config) {
 }
 
 export function readConfig() {
-    const config = { ...defaults, floorActions: [], selectionHelper: false, ...getHost().extensionSettings[KEY] };
+    const config = { ...defaults, floorActions: [], selectionHelper: false, classCopier: false, globalSearch: false,
+        ...getHost().extensionSettings[KEY] };
     config.toast = config.toast === 'off' ? 'off' : 'bar';
     config.charLayout = ['grid', 'stack', 'columns'].includes(config.charLayout) ? config.charLayout : 'grid';
     config.dockColumns = Number.isInteger(config.dockColumns) ? Math.max(1, Math.min(MAX_DOCK_COLUMNS, config.dockColumns)) : 1;

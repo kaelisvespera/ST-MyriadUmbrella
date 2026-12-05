@@ -114,6 +114,7 @@ export function installDropdownBeautify(mode) {
 
     // 滚动监听器清理队列
     let activeScrollListeners = [];
+    let activeDropdown = null;
 
     // select2 显示区域替换状态
     const replacedSelect2Displays = new Map();
@@ -418,10 +419,8 @@ export function installDropdownBeautify(mode) {
     }
 
     function closeDropdown() {
-        const existingContainer = targetDoc().getElementById(CONTAINER_ID);
-        if (existingContainer) {
-            existingContainer.remove();
-        }
+        activeDropdown?.remove();
+        activeDropdown = null;
         activeScrollListeners.forEach(({ element, handler }) => element.removeEventListener('scroll', handler, true));
         activeScrollListeners = [];
         targetDoc().querySelectorAll('.gr-select2-display.gr-display-focus').forEach(el => el.classList.remove('gr-display-focus'));
@@ -431,6 +430,7 @@ export function installDropdownBeautify(mode) {
         const theme = getDropdownTheme(value);
         targetDoc().body.classList.toggle('st-tools-dropdown-dark', theme === 'night');
         targetDoc().body.classList.toggle('st-tools-dropdown-st', theme === 'st');
+        if (activeDropdown) activeDropdown.dataset.grTheme = theme;
     }
 
     // --- 3.5 select2 多选显示区域替换 ---
@@ -491,7 +491,7 @@ export function installDropdownBeautify(mode) {
     }
 
     function syncDropdownFromChips(hiddenSelect) {
-        const container = targetDoc().getElementById(CONTAINER_ID);
+        const container = activeDropdown;
         if (!container) return;
         const optionsContainer = container.querySelector('.gr-options-container');
         if (!optionsContainer) return;
@@ -574,6 +574,8 @@ export function installDropdownBeautify(mode) {
         const container = targetDoc().createElement('div');
         container.id = CONTAINER_ID;
         container.className = 'gr-container-enhanced open';
+        container.setAttribute('role', 'dialog');
+        container.setAttribute('aria-label', originalSelect.getAttribute('aria-label') || '选择选项');
 
         const optionsList = targetDoc().createElement('div');
         optionsList.className = 'gr-options';
@@ -824,9 +826,7 @@ export function installDropdownBeautify(mode) {
                 customOption.appendChild(pinIcon);
             }
 
-            const handleSelect = (event) => {
-                if (!event.target.closest('.gr-option')) return;
-
+            const handleSelect = () => {
                 // 【修复4】必须按 <option> 元素本身选中：value 可能重复
                 //（世界书条目 position 的三个 "@D 深度" 选项 value 都是 "4"，只按 value 永远只能命中第一个=系统⚙）
                 let targetOpt = realOptionByDiv.get(customOption) || null;
@@ -858,9 +858,12 @@ export function installDropdownBeautify(mode) {
                 }
             };
 
-            customOption.addEventListener('mousedown', (e) => { if (e.button === 0) { e.preventDefault(); handleSelect(e); }});
+            customOption.addEventListener('mousedown', (e) => { if (e.button === 0) { e.preventDefault(); handleSelect(); }});
             customOption.addEventListener('touchend', (e) => {
-				if (!isTouchScrolling) { e.preventDefault(); setTimeout(() => handleSelect(e), 50); }
+                if (!isTouchScrolling) {
+                    e.preventDefault();
+                    setTimeout(() => { if (customOption.isConnected) handleSelect(); }, 50);
+                }
 			});
             return customOption;
         };
@@ -1162,7 +1165,10 @@ export function installDropdownBeautify(mode) {
         optionsList.style.maxHeight = `${Math.max(100, maxAvailableHeight)}px`;
         searchBox.style.display = validOptionCount >= 10 || isPresetManagerSelect ? 'block' : 'none';
 
-        const parentDialog = originalSelect.closest('dialog');
+        let parentDialog = null;
+        for (let node = originalSelect; node && !parentDialog; node = node.getRootNode().host) {
+            parentDialog = node.closest('dialog');
+        }
         const appendTarget = parentDialog || targetDoc().body;
 
         if (parentDialog) {
@@ -1181,7 +1187,18 @@ export function installDropdownBeautify(mode) {
         }
 
         container.appendChild(optionsList);
+        if (appendTarget.getRootNode().host) {
+            // A modal's top layer must own its popup. Document styles cannot enter its shadow root.
+            const style = targetDoc().createElement('style');
+            style.textContent = customStyles
+                .replaceAll('body.st-tools-dropdown-dark', '#' + CONTAINER_ID + '[data-gr-theme="night"]')
+                .replaceAll('body.st-tools-dropdown-st', '#' + CONTAINER_ID + '[data-gr-theme="st"]');
+            container.prepend(style);
+            const classes = targetDoc().body.classList;
+            container.dataset.grTheme = classes.contains('st-tools-dropdown-dark') ? 'night' : classes.contains('st-tools-dropdown-st') ? 'st' : 'day';
+        }
         appendTarget.appendChild(container);
+        activeDropdown = container;
 
         const openTime = Date.now(); // 记录面板打开的精确时间
         const anchorRect = positionSource.getBoundingClientRect(); // 【修复1/3】记住锚点位置
@@ -1189,7 +1206,7 @@ export function installDropdownBeautify(mode) {
             // 【修复3】布局稳定宽限期放宽到 400ms（原 200ms，移动端点击/地址栏/软键盘的滚动常晚于它）
             if (Date.now() - openTime < 400) return;
             if (optionsList.contains(event.target)) return;
-            const activeEl = targetDoc().activeElement;
+            const activeEl = container.getRootNode().activeElement;
             // 【修复3】只要焦点在面板内（搜索框等）就一律不关（原来的逃生阀因 isMobile() 恒真而从未生效）
             if (activeEl && (activeEl === searchInput || optionsList.contains(activeEl))) return;
             // 【修复1/3】只有锚点真的移位（宿主 UI 确实被滚动）才关闭，避免布局抖动误关
@@ -1221,9 +1238,7 @@ export function installDropdownBeautify(mode) {
     }
 
     // --- 弹窗说明函数 ---
-    function checkExemptionRules(originalSelect, forceReplace) {
-        if (forceReplace) return true;
-
+    function checkExemptionRules(originalSelect) {
         const isMultiSelect = originalSelect.hasAttribute('multiple');
         const isSelect2 = originalSelect.classList.contains('select2-hidden-accessible') || originalSelect.hasAttribute('data-select2-id');
 
@@ -1231,7 +1246,8 @@ export function installDropdownBeautify(mode) {
         if (isMultiSelect) return true;
 
         // 【显式为 world_editor_select 放开白名单拦截限制，修复其在移动/平板端无法弹出的问题】
-        if (originalSelect.id === 'world_editor_select') return true;
+        if (originalSelect.id === 'world_editor_select' ||
+            originalSelect.matches('dialog .chat_world select.chat_world_info_selector')) return true;
 
         // 【修复2】被 select2 接管、但脚本自己带"固定"功能的框（themes / 预设列表）仍然交还脚本接管，
         // 否则这两个框里根本看不到"已固定"分组（实测 preset-transfer 会给预设框加 select2）。
@@ -1243,21 +1259,27 @@ export function installDropdownBeautify(mode) {
         return true;
     }
 
-    function handleSelectTrigger(e, forceReplace = false) {
-        if (!(e.target instanceof Element)) return false;
-        let targetSelect = e.target.closest('select:not([multiple])') || e.target.closest('select[multiple]');
+    function eventElement(e) {
+        return e.composedPath?.().find(node => node.nodeType === 1) ?? e.target;
+    }
+
+    function handleSelectTrigger(e) {
+        const target = eventElement(e);
+        if (!target?.closest) return false;
+        const root = target.getRootNode();
+        let targetSelect = target.closest('select');
 
         // 【增强 Select2 容器向原生 SELECT 标签的溯源寻找能力（适配移动和平板生成的非标准 Select2 ID）】
-        if (!targetSelect && e.target.closest('.select2-container')) {
-            if (e.target.closest('.select2-selection__choice__remove')) {
+        if (!targetSelect && target.closest('.select2-container')) {
+            if (target.closest('.select2-selection__choice__remove')) {
                 return false;
             }
-            const select2Element = e.target.closest('.select2-container');
+            const select2Element = target.closest('.select2-container');
 
             // 尝试途径 1：通过标准 data-select2-id 寻找
             const select2Id = select2Element.getAttribute('data-select2-id');
             if (select2Id) {
-                targetSelect = targetDoc().querySelector(`select[data-select2-id="${CSS.escape(select2Id)}"]`);
+                targetSelect = root.querySelector(`select[data-select2-id="${CSS.escape(select2Id)}"]`);
             }
 
             // 尝试途径 2：通过包裹容器内部的 aria-labelledby 反向推导真实 ID（针对平板的救命稻草）
@@ -1266,7 +1288,7 @@ export function installDropdownBeautify(mode) {
                 if (renderedSpan && renderedSpan.id) {
                     const match = renderedSpan.id.match(/^select2-(.+)-container$/);
                     if (match && match[1]) {
-                        targetSelect = targetDoc().getElementById(match[1]);
+                        targetSelect = root.getElementById(match[1]);
                     }
                 }
             }
@@ -1274,21 +1296,21 @@ export function installDropdownBeautify(mode) {
             // 尝试途径 3：老版本的兜底方案
             if (!targetSelect) {
                 const fallbackId = select2Element.id?.replace('select2-', '');
-                if (fallbackId) targetSelect = targetDoc().getElementById(fallbackId);
+                if (fallbackId) targetSelect = root.getElementById(fallbackId);
             }
         }
 
-        if (!targetSelect && e.target.closest('.gr-select2-display')) {
-            if (e.target.closest('.gr-select2-chip-remove')) return false;
-            const displayEl = e.target.closest('.gr-select2-display');
+        if (!targetSelect && target.closest('.gr-select2-display')) {
+            if (target.closest('.gr-select2-chip-remove')) return false;
+            const displayEl = target.closest('.gr-select2-display');
             const selectId = displayEl.dataset.grSelectId;
             if (selectId) {
-                targetSelect = targetDoc().getElementById(selectId) ||
-                               targetDoc().querySelector(`select[data-select2-id="${CSS.escape(selectId)}"]`);
+                targetSelect = root.getElementById(selectId) ||
+                               root.querySelector(`select[data-select2-id="${CSS.escape(selectId)}"]`);
             }
         }
 
-        if (!targetSelect || targetSelect.matches(':disabled')) return false;
+        if (!targetSelect?.matches('select:enabled')) return false;
 
         const isMultiSelect = targetSelect.hasAttribute('multiple');
         if (isMultiSelect) {
@@ -1299,7 +1321,7 @@ export function installDropdownBeautify(mode) {
             }
         }
 
-        if (!checkExemptionRules(targetSelect, forceReplace)) return false;
+        if (!checkExemptionRules(targetSelect)) return false;
 
         e.preventDefault();
         e.stopPropagation();
@@ -1310,7 +1332,7 @@ export function installDropdownBeautify(mode) {
             setTimeout(() => { try { $parent(targetSelect).select2('close'); } catch (e) { } }, 0);
         }
 
-        const isOpen = targetDoc().getElementById(CONTAINER_ID) !== null;
+        const isOpen = activeDropdown?.isConnected;
         if (isOpen) {
             closeDropdown();
         } else {
@@ -1382,9 +1404,9 @@ export function installDropdownBeautify(mode) {
             if (e.button !== 0) return;
             if (Date.now() - lastTouchGestureAt < TOUCH_MOUSE_DEDUPE_MS) return; // 这次点击已由 touchend 处理
             lastMouseGestureAt = Date.now();
-            const wasOpen = targetDoc().getElementById(CONTAINER_ID) !== null;
+            const wasOpen = activeDropdown?.isConnected;
             handleSelectTrigger(e);
-            swallowOpenGestureClick = !wasOpen && targetDoc().getElementById(CONTAINER_ID) !== null;
+            swallowOpenGestureClick = !wasOpen && activeDropdown?.isConnected;
         }, true);
 
         // --- 修复手机端滑动误触的逻辑 ---
@@ -1419,12 +1441,7 @@ export function installDropdownBeautify(mode) {
 
         onListener(targetDoc(), 'keydown', (e) => {
             if (e.key === ' ' || e.key === 'Enter') {
-                const select = targetDoc().activeElement;
-                if (select && select.tagName === 'SELECT') {
-                    if (handleSelectTrigger({ target: select, preventDefault: () => e.preventDefault(), stopPropagation: () => e.stopPropagation() })) {
-                        e.preventDefault();
-                    }
-                }
+                if (eventElement(e)?.localName === 'select') handleSelectTrigger(e);
             }
         });
 
@@ -1434,13 +1451,7 @@ export function installDropdownBeautify(mode) {
                 swallowOpenGestureClick = false;
                 return;
             }
-            if (
-                !e.target.closest('.gr-container-enhanced') &&
-                !e.target.closest('.gr-select2-display') &&
-                !e.target.closest('.select2-container') &&
-                e.target.tagName !== 'SELECT' &&
-                e.target.tagName !== 'OPTION'
-            ) {
+            if (!eventElement(e)?.closest?.('.gr-container-enhanced,.gr-select2-display,.select2-container,select,option')) {
                 closeDropdown();
             }
         });
@@ -1448,7 +1459,7 @@ export function installDropdownBeautify(mode) {
         // 【修复1/3】resize 必须监听宿主窗口（父页面）：脚本 iframe 是 0×0，监听它永远不会触发，
         // 而父页尺寸变化（移动端地址栏收起/软键盘）才是真正需要响应的事件。
         onListener(parentView(), 'resize', () => {
-            const activeEl = targetDoc().activeElement;
+            const activeEl = activeDropdown?.getRootNode().activeElement;
             if (activeEl && activeEl.closest('.gr-container-enhanced')) return;
             closeDropdown();
         });

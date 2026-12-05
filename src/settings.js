@@ -4,7 +4,7 @@ import { getDropdownTheme } from './dropdown-beautify.js';
 import { notify } from './host.js';
 import { quickRepliesEnabled, setQuickRepliesEnabled } from './reroll.js';
 
-export function mountToolbox(root, { apply, manageDock, addDock, revealDock, mountWordCount, openSelectionSettings }) {
+export function mountToolbox(root, { apply, manageDock, addDock, revealDock, mountWordCount, openSelectionSettings, openGlobalSearch }) {
     root.classList.add('toolbox');
     root.innerHTML = `
       <section class="tool-group" aria-labelledby="tools-chat-title">
@@ -23,6 +23,12 @@ export function mountToolbox(root, { apply, manageDock, addDock, revealDock, mou
             <label class="tool-control"><span>选中文字助手<small>选中同一楼的正文后，可编辑、删除或替换所选文字</small></span><input type="checkbox" data-setting="selectionHelper"></label>
             <div class="tool-children tool-actions" data-selection-actions hidden>
               <button type="button">选中文字助手设置</button>
+            </div>
+          </div>
+          <div class="tool-parent">
+            <label class="tool-control"><span>全局搜索与替换<small>搜索聊天、角色卡、人设、世界书与预设</small></span><input type="checkbox" data-setting="globalSearch"></label>
+            <div class="tool-children tool-actions" data-global-search-actions hidden>
+              <button type="button">打开全局搜索</button>
             </div>
           </div>
         </div>
@@ -67,6 +73,7 @@ export function mountToolbox(root, { apply, manageDock, addDock, revealDock, mou
       <section class="tool-group" aria-labelledby="tools-appearance-title">
         <h3 id="tools-appearance-title"><i class="fa-solid fa-palette" aria-hidden="true"></i>界面外观</h3>
         <div class="tool-sheet">
+          <label class="tool-control"><span>类名复制器<small>用浮球进入点选复制模式</small></span><input type="checkbox" data-setting="classCopier"></label>
           <div class="tool-parent">
             <label class="tool-control"><span>下拉选项框美化</span><input type="checkbox" data-setting="dropdownBeautify"></label>
             <div class="tool-children tool-notice" role="group" aria-label="下拉选项框美化设置" data-dropdown-actions hidden>
@@ -131,6 +138,9 @@ export function mountToolbox(root, { apply, manageDock, addDock, revealDock, mou
     const selectionHelper = root.querySelector('[data-setting="selectionHelper"]');
     const selectionActions = root.querySelector('[data-selection-actions]');
     selectionActions.querySelector('button').addEventListener('click', openSelectionSettings);
+    const globalSearch = root.querySelector('[data-setting="globalSearch"]');
+    const globalSearchActions = root.querySelector('[data-global-search-actions]');
+    globalSearchActions.querySelector('button').addEventListener('click', openGlobalSearch);
     wordActions.addEventListener('toggle', () => {
         if (wordActions.open && wordCount.checked) void mountWordCount(wordPanel);
     });
@@ -148,6 +158,7 @@ export function mountToolbox(root, { apply, manageDock, addDock, revealDock, mou
         dropdownActions.hidden = !dropdown.checked;
         wordActions.hidden = !wordCount.checked;
         selectionActions.hidden = !selectionHelper.checked;
+        globalSearchActions.hidden = !globalSearch.checked;
         timeActions.hidden = !timeFormat.checked;
         if (!timeFormat.checked) timeActions.open = false;
         if (!wordCount.checked) wordActions.open = false;

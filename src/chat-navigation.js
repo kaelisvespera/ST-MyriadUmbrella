@@ -5,7 +5,7 @@ import { RED_BIRD_THINK } from './details-collapse.js';
 // Navigation behavior follows Junezz's 回顶/回底 v1.1.
 const commands = [
     ['回顶', 'tt-chat-up', '对齐当前消息的开头，已经在开头时回到上一条。', goUp],
-    ['回底', 'tt-chat-bottom', '滚动到聊天最后一条消息的底部。', goBottom],
+    ['回底', 'tt-chat-bottom', '滚动到聊天最后一条消息的底部。', scrollToChatBottom],
     ['回楼层', 'tt-chat-floor', '跳到指定消息楼层，或从当前楼层回退 10 / 20 层。', openFloorPicker],
 ];
 export const chatNavigationReplies = commands.map(([label, name]) => [label, '/' + name]);
@@ -100,7 +100,10 @@ async function goToFloor(session, floor, { before = 0, behavior, isTarget = () =
     }
     if (!row) throw new Error(`当前无法找到 #${floor} 楼。`);
     scrollTo(session, container.scrollTop + row.getBoundingClientRect().top - viewportTop(container) - before, behavior);
+    return row;
 }
+
+export function navigateToChatFloor(floor) { return goToFloor(readChat(), floor); }
 
 async function goUp() {
     const session = readChat();
@@ -112,7 +115,7 @@ async function goUp() {
     await goToFloor(session, atStart ? current.previous ?? current.id - 1 : current.id);
 }
 
-function goBottom() {
+export function scrollToChatBottom() {
     const session = readChat();
     scrollTo(session, session.container.scrollHeight);
 }
