@@ -61,7 +61,7 @@ export const globalSearchCss = `
   color: var(--qs-ink); background: var(--qs-paper); line-height: 1.35; overflow-wrap: anywhere;
 }
 #qjs-global-search-panel button:disabled { opacity: .46; cursor: default; }
-#qjs-global-search-panel input:is([type=text],[type=number],[type=search]) {
+#qjs-global-search-panel input:is([type=text],[type=search]) {
   appearance: none; width: 100%; min-width: 0; min-height: 42px; margin: 0; padding: 7px 10px;
   border: 1px solid var(--qs-line); border-radius: 6px; color: var(--qs-ink); background: var(--qs-tint);
   font: inherit; caret-color: currentColor;
@@ -80,8 +80,7 @@ export const globalSearchCss = `
 }
 #qjs-global-search-panel .qjs-search-spinner { display: none; animation: qjs-search-spin .8s linear infinite; }
 #qjs-global-search-panel .qjs-search-actions { margin-block: 12px; border-bottom: 1px solid var(--qs-line); }
-#qjs-global-search-panel .qjs-search-disclosure,
-#qjs-global-search-panel .qjs-search-navigation { min-width: 0; border-top: 1px solid var(--qs-line); }
+#qjs-global-search-panel .qjs-search-disclosure { min-width: 0; border-top: 1px solid var(--qs-line); }
 #qjs-global-search-panel details > summary {
   display: flex; align-items: center; gap: 9px; min-height: 40px; list-style: none;
   padding: 7px 1px; color: inherit; font-weight: 600; overflow-wrap: anywhere;
@@ -119,11 +118,9 @@ export const globalSearchCss = `
   display: grid; place-items: center; min-width: 40px; padding: 5px;
 }
 #qjs-global-search-panel .qjs-search-scope-clear { border-color: transparent; background: transparent; color: var(--qs-muted); }
-#qjs-global-search-panel .qjs-search-replace-row,
-#qjs-global-search-panel .qjs-search-jumpbar { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+#qjs-global-search-panel .qjs-search-replace-row { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 #qjs-global-search-panel .qjs-search-replace-row > input { flex: 1 1 9em; }
 #qjs-global-search-panel .qjs-search-replace-help { margin: 0 0 7px; color: var(--qs-muted); font-size: .89em; overflow-wrap: anywhere; }
-#qjs-global-search-panel .qjs-search-jumpbar > input { flex: 1 1 7em; max-width: 12em; }
 #qjs-global-search-panel .qjs-search-replace-button:enabled { border-color: var(--qs-ink); font-weight: 600; }
 #qjs-global-search-panel .qjs-search-status { color: var(--qs-muted); font-size: .9em; margin-block: 12px 6px; overflow-wrap: anywhere; }
 #qjs-global-search-panel .qjs-search-status:is([data-kind=error],[data-kind=warning]) { color: var(--qs-ink); font-weight: 650; }
@@ -145,8 +142,6 @@ export const globalSearchCss = `
 #qjs-global-search-panel .qjs-search-empty { padding: 12px 0; color: var(--qs-muted); overflow-wrap: anywhere; }
 #qjs-global-search-panel .qjs-search-footer { text-align: center; }
 #qjs-global-search-panel .qjs-search-footer button { margin: 10px 0; }
-#qjs-global-search-panel .qjs-search-navigation { margin-top: 12px; }
-#qjs-global-search-panel .qjs-search-navigation[open] { padding-bottom: 4px; }
 #qjs-global-search-panel .qjs-search-detail-meta { margin: 4px 0 15px; overflow-wrap: anywhere; }
 #qjs-global-search-panel .qjs-search-detail-close { display: inline-flex; align-items: center; gap: 8px; padding-inline: 0 9px; border-color: transparent; }
 #qjs-global-search-panel .qjs-search-detail-body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; user-select: text; }
@@ -169,7 +164,7 @@ export const globalSearchCss = `
 @media (pointer: coarse) {
   #qjs-global-search-panel button, #qjs-global-search-panel details > summary,
   #qjs-global-search-panel .qjs-search-toggle, #qjs-global-search-panel .qjs-search-picker-list label { min-height: 44px; }
-  #qjs-global-search-panel input:is([type=text],[type=number],[type=search]) { min-height: 44px; font-size: max(16px, 1em); }
+  #qjs-global-search-panel input:is([type=text],[type=search]) { min-height: 44px; font-size: max(16px, 1em); }
   #qjs-global-search-panel :is(.qjs-search-filter-toggle,.qjs-search-filter-delete,.qjs-search-scope-clear,.qjs-search-picker-done) { min-width: 44px; }
 }
 @media (max-width: 420px) {

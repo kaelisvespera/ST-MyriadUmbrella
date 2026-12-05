@@ -1,5 +1,5 @@
 import { getHost, notify } from './host.js';
-import { navigateToChatFloor, scrollToChatBottom } from './chat-navigation.js';
+import { navigateToChatFloor } from './chat-navigation.js';
 import { createSearchChatAdapter } from './global-search-chat.js';
 import { createSearchSettingsAdapter } from './global-search-settings.js';
 import { readPanelViewport } from './viewport.js';
@@ -602,7 +602,7 @@ export function installGlobalSearch() {
   function setStatus(message, kind = '') { $host(`#${PANEL_ID} .qjs-search-status`).attr('data-kind', kind).text(message); }
   function setBusy(busy) {
     state.busy = busy;
-    $host(`#${PANEL_ID}`).find('.qjs-search-search-button,.qjs-search-refresh-button,.qjs-search-jump-button,.qjs-search-bottom-button,.qjs-search-picker-open,.qjs-search-scope-clear,.qjs-search-query,.qjs-search-filter-add,.qjs-search-filter-row button,.qjs-search-filter-row:not(.is-disabled) input,input[type="checkbox"]').prop('disabled', busy);
+    $host(`#${PANEL_ID}`).find('.qjs-search-search-button,.qjs-search-refresh-button,.qjs-search-picker-open,.qjs-search-scope-clear,.qjs-search-query,.qjs-search-filter-add,.qjs-search-filter-row button,.qjs-search-filter-row:not(.is-disabled) input,input[type="checkbox"]').prop('disabled', busy);
     if (!busy) $host(`#${PANEL_ID} .qjs-search-filter-row.is-disabled`).find('input,.qjs-search-picker-open,.qjs-search-scope-clear').prop('disabled', true);
     $host(`#${PANEL_ID} .qjs-search-spinner`).toggle(busy);
     updateReplaceAvailability();
@@ -863,25 +863,6 @@ export function installGlobalSearch() {
     target.addEventListener('animationend', () => target.classList.remove(name), { once: true, signal });
   }
 
-  async function jumpToFloor() {
-    if (state.busy) return;
-    const rawValue = String($host(`#${PANEL_ID} .qjs-search-floor`).val() ?? '').trim();
-    const messageId = Number(rawValue);
-    const lastMessageId = getLastMessageId();
-    if (!rawValue || !Number.isInteger(messageId) || messageId < 0) { setStatus('请输入不小于 0 的整数楼层号。', 'warning'); return; }
-    if (messageId > lastMessageId) { setStatus(`当前聊天最高为第 ${lastMessageId} 层。`, 'warning'); return; }
-    setBusy(true);
-    try { await ensureMessageIsVisible(messageId); closePanel(); notify(`已定位到第 ${messageId} 层`, 'success'); }
-    catch (error) { setStatus(`跳转失败：${error?.message ?? error}`, 'error'); }
-    finally { setBusy(false); }
-  }
-
-  function jumpToBottom() {
-    if (state.busy) return;
-    try { scrollToChatBottom(); closePanel(); }
-    catch (error) { setStatus(error.message, 'warning'); }
-  }
-
   async function openWorldbookResult(result) {
     closePanel();
     const nativeResult = openWorldbookEntry(result.worldbookName, result.uid);
@@ -1056,14 +1037,6 @@ export function installGlobalSearch() {
       <div class="qjs-search-status" role="status" aria-live="polite">输入关键词开始搜索。</div>
       <div class="qjs-search-results" aria-label="搜索结果"></div>
       <footer class="qjs-search-footer"><button class="qjs-search-more-button" type="button" hidden>显示更多</button></footer>
-      <details class="qjs-search-disclosure qjs-search-navigation">
-        <summary><span>楼层跳转</span></summary>
-        <div class="qjs-search-disclosure-body qjs-search-jumpbar">
-          <input class="qjs-search-floor" type="number" min="0" step="1" inputmode="numeric" aria-label="目标楼层" placeholder="目标楼层">
-          <button class="qjs-search-jump-button" type="button">前往</button>
-          <button class="qjs-search-bottom-button" type="button">回底</button>
-        </div>
-      </details>
       </div>
     </section>
     <section class="qjs-search-detail" id="${DETAIL_ID}" aria-labelledby="${DETAIL_ID}-title" hidden>
@@ -1157,10 +1130,7 @@ export function installGlobalSearch() {
     $document.on(`click.${SCRIPT_KEY}`, `#${PANEL_ID} .qjs-search-refresh-button`, () => runSearch(true));
     $document.on(`click.${SCRIPT_KEY}`, `#${PANEL_ID} .qjs-search-replace-button`, runReplace);
     $document.on(`input.${SCRIPT_KEY} change.${SCRIPT_KEY}`, `#${PANEL_ID} .qjs-search-query,#${PANEL_ID} .qjs-search-filter,#${PANEL_ID} .qjs-search-scope,#${PANEL_ID} .qjs-search-world-field,#${PANEL_ID} .qjs-search-preset-field,#${PANEL_ID} .qjs-search-world-name,#${PANEL_ID} .qjs-search-preset-name,#${PANEL_ID} .qjs-search-card-name,#${PANEL_ID} .qjs-search-user-name,#${PANEL_ID} .qjs-search-fuzzy`, () => invalidateLastSearch(true));
-    $document.on(`click.${SCRIPT_KEY}`, `#${PANEL_ID} .qjs-search-jump-button`, jumpToFloor);
-    $document.on(`click.${SCRIPT_KEY}`, `#${PANEL_ID} .qjs-search-bottom-button`, jumpToBottom);
     $document.on(`keydown.${SCRIPT_KEY}`, `#${PANEL_ID} .qjs-search-query,#${PANEL_ID} .qjs-search-filter`, event => { if (event.key === 'Enter' && !event.originalEvent?.isComposing) runSearch(false); });
-    $document.on(`keydown.${SCRIPT_KEY}`, `#${PANEL_ID} .qjs-search-floor`, event => { if (event.key === 'Enter') jumpToFloor(); });
     $document.on(`click.${SCRIPT_KEY}`, `#${PANEL_ID} .qjs-search-result`, ({currentTarget}) =>
       openResult(state.results[Number(currentTarget.dataset.resultIndex)], currentTarget));
     $document.on(`click.${SCRIPT_KEY}`, `#${PANEL_ID} .qjs-search-more-button`, () => {
@@ -1197,9 +1167,6 @@ export function installGlobalSearch() {
       }));
       releaseBackdrop = () => release.forEach(stop => stop());
       $host('#' + PANEL_ID + ' .qjs-search-close').get(0)?.focus({ preventScroll: true });
-      const last = getLastMessageId();
-      $host('#' + PANEL_ID + ' .qjs-search-floor').attr('max', last)
-        .attr('placeholder', last >= 0 ? '目标楼层（0–' + last + '）' : '当前没有消息');
       if (!state.busy) {
         setBusy(true);
         try { await ready(); }
