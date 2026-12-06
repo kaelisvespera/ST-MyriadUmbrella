@@ -107,7 +107,9 @@ async function checkReleaseNotes(page) {
     await details.locator("summary").press("Enter");
     assert.equal(await details.locator(".tool-release-copy").isVisible(), true);
     assert.match(await details.innerText(), /v0\.1\.50/);
-    assert.match(await details.innerText(), /Chat History/);
+    assert.match(await details.innerText(), /v0\.1\.51/);
+    assert.equal(await details.locator('.tool-release-copy section').count(), 2);
+    assert.doesNotMatch(await details.innerText(), /v0\.1\.49/);
     assert.equal(await details.evaluate(el => el.scrollWidth <= el.clientWidth + 2), true);
     assert.equal(await page.evaluate(() => window.notesTest.handleBack()), true);
     assert.equal(await details.locator(".tool-release-copy").isVisible(), false);
@@ -115,10 +117,12 @@ async function checkReleaseNotes(page) {
     await page.setViewportSize({width: 390, height: 844});
 }
 async function checkActionSettings(page) {
+    await page.locator("#chat").evaluate(el => { el.scrollTop = 0; });
     await page.evaluate(() => window.cleanup.openSettings());
-    const toggles = page.locator('#qjs-selection-toggles label');
-    assert.deepEqual(await toggles.allTextContents(), ['删除', '替换', '编辑']);
-    for (const toggle of await toggles.all()) await toggle.click();
+    const actions = page.locator('#qjs-selection-enable-delete, #qjs-selection-enable-replace, #qjs-selection-enable-edit');
+    assert.equal(await page.locator('#qjs-selection-confirm-delete').isChecked(), true);
+    assert.equal(await page.locator('#qjs-selection-enable-mask').isChecked(), false);
+    for (const action of await actions.all()) await action.evaluate(el => el.click());
     await page.locator('#qjs-selection-panel-close').click();
     await page.evaluate(() => { window.geometryHits = 0; });
     await page.evaluate(selectWord, '示例');
@@ -126,11 +130,43 @@ async function checkActionSettings(page) {
     assert.equal(await page.locator('#qjs-selection-toolbar').isVisible(), false);
     assert.equal(await page.evaluate(() => window.geometryHits), 0);
     await page.evaluate(() => window.cleanup.openSettings());
-    await toggles.filter({hasText:'替换'}).click();
+    await page.locator('#qjs-selection-enable-replace').evaluate(el => el.click());
     await page.locator('#qjs-selection-panel-close').click();
     await page.evaluate(selectWord, '示例');
     await page.locator('#qjs-selection-replace').waitFor();
     assert.equal(await page.locator('#qjs-selection-toolbar button:visible').count(), 1);
+}
+
+async function checkInlineViewport(page) {
+    const chat = page.locator('#chat');
+    await chat.evaluate(el => {
+        el.scrollTop = 0;
+        el.style.setProperty('overflow-anchor', 'auto', 'important');
+        el.style.setProperty('padding-bottom', '17px');
+    });
+    await page.evaluate(selectWord, '示例');
+    await page.locator('#qjs-selection-inline-edit').click();
+    const editor = page.getByRole('textbox', {name:'编辑选中文字'});
+    await editor.waitFor();
+    await page.evaluate(() => {
+        window.mockKeyboardViewport = height => {
+            Object.defineProperty(visualViewport, 'height', {configurable:true, value: height});
+            visualViewport.dispatchEvent(new Event('resize'));
+        };
+        mockKeyboardViewport(410);
+    });
+    await page.waitForFunction(() => parseFloat(document.querySelector('#chat').style.paddingBottom) > 17);
+    await chat.evaluate(el => {el.scrollTop += 500;});
+    await page.locator('#qjs-selection-inline-actions').waitFor({state:'hidden'});
+    const manual = await chat.evaluate(el => el.scrollTop);
+    await page.evaluate(() => mockKeyboardViewport(844));
+    await page.waitForFunction(() => document.querySelector('#chat').style.paddingBottom === '17px');
+    assert.ok(Math.abs(await chat.evaluate(el => el.scrollTop) - manual) < 2);
+    assert.equal(await editor.count(), 1, 'closing the keyboard keeps the existing editor');
+    await page.evaluate(() => { window.cleanup.handleBack(); delete visualViewport.height; });
+    assert.equal(await chat.evaluate(el => el.style.getPropertyValue('overflow-anchor')), 'auto');
+    assert.equal(await chat.evaluate(el => el.style.getPropertyPriority('overflow-anchor')), 'important');
+    assert.equal(await editor.count(), 0);
 }
 
 async function checkThemedPlacement(page) {
@@ -190,7 +226,7 @@ async function run() {
         });
         await page.evaluate(selectWord, '示例');
         await page.getByRole('toolbar', {name: '选中文字操作'}).waitFor();
-        assert.deepEqual(await page.locator('#qjs-selection-toolbar button').evaluateAll(buttons => buttons.map(b => b.title)),
+        assert.deepEqual(await page.locator('#qjs-selection-toolbar button:visible').evaluateAll(buttons => buttons.map(b => b.title)),
             ['删除选中文字', '替换选中文字', '编辑选中文字']);
         assert.equal(await page.locator('#qjs-selection-eye, #qjs-selection-float, #qjs-selection-persistent-eye').count(), 0);
         const baseline = await sample(page);
@@ -325,6 +361,7 @@ async function run() {
         await checkTouchReselection(page);
         await checkCrossScreenRecovery(page);
         await checkReleaseNotes(page);
+        await checkInlineViewport(page);
         await checkActionSettings(page);
         assert.deepEqual(errors, []);
         await page.evaluate(() => window.cleanup());

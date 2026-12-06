@@ -1,9 +1,11 @@
-/* 选中文字助手 v1.1.23 by M61, adapted for 千机伞 with permission.
- * https://github.com/m61-oss/tavern-selection-helper/tree/a4afb7f1e
+/* 选中文字助手 v1.2.2 by M61, adapted for 千机伞 with permission.
+ * https://github.com/m61-oss/tavern-selection-helper/tree/v1.2.2
  */
 import { readConfig, writeConfig } from './config.js';
 import { getHost, saveEditedMessage as saveHostMessage } from './host.js';
 import { readChatViewport, readPanelViewport as viewport } from './viewport.js';
+import { createSelectionMasks, maskStyles } from './selection-mask.js';
+import { observeMaskFrames } from './selection-mask-frames.js';
 
   function locateLocal(source, shown, from, to) {
     function unique(text, part) {
@@ -142,11 +144,33 @@ export function installSelectionHelper() {
   let endpointMemory = null, endpointScrollAt = -Infinity;
   let config = readConfig().selectionHelperOptions;
   config = config && typeof config === 'object' ? config : {};
-  config = { deleteEnabled: config.deleteEnabled !== false, replaceEnabled: config.replaceEnabled !== false, editEnabled: config.editEnabled !== false,
+  config = { deleteEnabled: config.deleteEnabled !== false, deleteConfirm: config.deleteConfirm !== false, replaceEnabled: config.replaceEnabled !== false, editEnabled: config.editEnabled !== false,
+    maskEnabled: config.maskEnabled === true,
+    maskStyle: maskStyles.some(style => style.id === config.maskStyle) ? config.maskStyle : 'classic',
+    maskStrength: Number.isFinite(config.maskStrength) ? Math.round(Math.max(0, Math.min(100, config.maskStrength))) : 65,
     groups: Array.isArray(config.groups) ? config.groups.filter(g => g && typeof g.name === 'string').map(g => ({
       id: String(g.id), name: g.name, phrases: Array.isArray(g.phrases) ? g.phrases.filter(p => p && typeof p.text === 'string').map(p => ({ id: String(p.id), text: p.text })) : [],
     })) : [] };
-  const actionsEnabled = () => config.deleteEnabled || config.replaceEnabled || config.editEnabled;
+  const actionsEnabled = () => config.deleteEnabled || config.replaceEnabled || config.editEnabled || config.maskEnabled;
+  const masks = createSelectionMasks();
+  masks.configure(config.maskStyle, config.maskStrength);
+  let framePick = null, stopFrames = null;
+  function syncMaskFrames() {
+    if (!config.maskEnabled) {
+      stopFrames?.(); stopFrames = null; framePick = null;
+      return;
+    }
+    const chat = doc.getElementById('chat');
+    if (!stopFrames && chat) stopFrames = observeMaskFrames(chat, next => { framePick = next; schedule(); }, schedule);
+  }
+  function currentFramePick() {
+    if (!config.maskEnabled || !framePick?.frame.isConnected || framePick.frame.contentDocument !== framePick.doc) return null;
+    const selection = framePick.doc.getSelection();
+    if (selection?.rangeCount !== 1 || selection.isCollapsed) return null;
+    const latest = selection.getRangeAt(0);
+    return latest.compareBoundaryPoints(Range.START_TO_START, framePick.range) === 0
+      && latest.compareBoundaryPoints(Range.END_TO_END, framePick.range) === 0 ? framePick : null;
+  }
   const defaultGroupId = 'm61-default';
   if (!config.groups.some(g => g.id === defaultGroupId)) config.groups.unshift({ id: defaultGroupId, name: '默认分组', phrases: [] });
   let activeGroup = config.groups[0]?.id, panelMode = null, editorState = null;
@@ -302,6 +326,22 @@ export function installSelectionHelper() {
       background:#25252566;background:color-mix(in srgb,var(--SmartThemeBlurTintColor,#252525) 40%,transparent);
       backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
     }
+    #qjs-selection-mask-appearance{margin:0 0 12px;padding:0 10px 6px;border:1px solid var(--qjs-selection-line);border-radius:8px}
+    #qjs-selection-mask-appearance summary{min-height:38px;padding:8px 2px;cursor:pointer}
+    #qjs-selection-mask-options{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0}
+    #qjs-selection-mask-options button{padding:5px 8px;min-height:34px;border:1px solid var(--qjs-selection-line);border-radius:8px;background:transparent}
+    #qjs-selection-mask-options button[aria-pressed=true]{background:var(--qjs-selection-active);border-color:var(--qjs-selection-border)}
+    #qjs-selection-mask-sample{padding:8px;margin:6px 0;border-radius:6px;background:var(--qjs-selection-veil)}
+    #qjs-selection-mask-strength-row{display:flex;gap:8px;align-items:center;min-height:36px}
+    #qjs-selection-mask-strength{flex:1;width:0;margin:0;accent-color:var(--qjs-selection-text)}
+    @media(max-width:640px){
+      #qjs-selection-panel:not(.qjs-selection-picker) #qjs-selection-panel-dialog{width:min(390px,100%);max-height:min(88dvh,100%);font-size:13px}
+      #qjs-selection-panel:not(.qjs-selection-picker) header{padding:6px 12px}
+      #qjs-selection-panel:not(.qjs-selection-picker) #qjs-selection-panel-scroll{padding:0 12px 12px}
+      #qjs-selection-toggles{padding-block:3px 8px}
+      #qjs-selection-toggles label{min-height:44px;gap:10px}
+      #qjs-selection-toggles .qjs-selection-feature-name{gap:8px}
+    }
     #qjs-selection-toolbar button,#qjs-selection-panel button,#qjs-selection-actions button{transition:background-color .15s ease,color .15s ease,border-color .15s ease}
     #qjs-selection-confirm,#qjs-selection-panel:not(.qjs-selection-picker){background:#0005}
     #qjs-selection-dialog{border-radius:16px;padding:18px 20px;font-size:14px;line-height:1.55}
@@ -361,6 +401,8 @@ export function installSelectionHelper() {
   const trash = iconButton('qjs-selection-delete', '删除选中文字', 'fa-trash-can', toolbar);
   const replace = iconButton('qjs-selection-replace', '替换选中文字', 'fa-right-left', toolbar);
   const pencil = iconButton('qjs-selection-inline-edit', '编辑选中文字', 'fa-pen', toolbar);
+  const mask = iconButton('qjs-selection-mask', '临时打码', 'fa-smog', toolbar); mask.hidden = true;
+  const clearMasks = iconButton('qjs-selection-clear-masks', '清除全部打码', 'fa-eraser', toolbar); clearMasks.hidden = true;
   const inlineActions = make('div', 'qjs-selection-inline-actions'); inlineActions.hidden = true;
   const inlineSave = iconButton('qjs-selection-inline-save', '保存修改', 'fa-check', inlineActions);
   const inlineCancel = iconButton('qjs-selection-inline-cancel', '取消修改', 'fa-xmark', inlineActions);
@@ -393,6 +435,41 @@ export function installSelectionHelper() {
   const deleteToggle = featureToggle('qjs-selection-enable-delete', '删除', config.deleteEnabled, 'fa-trash-can');
   const replaceToggle = featureToggle('qjs-selection-enable-replace', '替换', config.replaceEnabled, 'fa-right-left');
   const inlineEditToggle = featureToggle('qjs-selection-enable-edit', '编辑', config.editEnabled, 'fa-pen');
+  const deleteConfirmToggle = featureToggle('qjs-selection-confirm-delete', '删除前确认', config.deleteConfirm, 'fa-circle-check');
+  const maskToggle = featureToggle('qjs-selection-enable-mask', '临时打码', config.maskEnabled, 'fa-smog');
+  const maskAppearance = make('details', 'qjs-selection-mask-appearance', panelScroll);
+  const maskSummary = make('summary', '', maskAppearance);
+  const maskOptions = make('div', 'qjs-selection-mask-options', maskAppearance);
+  maskOptions.setAttribute('role', 'group'); maskOptions.setAttribute('aria-label', '打码样式');
+  const maskChoices = new Map();
+  for (const { id, name } of maskStyles) {
+    const choice = make('button', '', maskOptions); choice.type = 'button'; choice.textContent = name;
+    maskChoices.set(id, choice);
+    listen(choice, 'click', () => { config.maskStyle = id; renderMaskControls(); saveConfig(); });
+  }
+  const sample = make('p', 'qjs-selection-mask-sample', maskAppearance);
+  sample.append(doc.createTextNode('这一段包含'));
+  const maskedSample = make('span', '', sample); maskedSample.textContent = '临时打码';
+  sample.append(doc.createTextNode('与原样文字。'));
+  const maskStrengthRow = make('div', 'qjs-selection-mask-strength-row', maskAppearance);
+  const maskLabel = make('label', '', maskStrengthRow); maskLabel.htmlFor = 'qjs-selection-mask-strength';
+  const maskStrength = make('input', 'qjs-selection-mask-strength', maskStrengthRow);
+  maskStrength.type = 'range'; maskStrength.min = '0'; maskStrength.max = '100';
+  const maskValue = make('output', '', maskStrengthRow); maskValue.htmlFor = 'qjs-selection-mask-strength';
+  function renderMaskControls() {
+    const appearance = maskStyles.find(style => style.id === config.maskStyle);
+    maskAppearance.hidden = panelMode !== 'settings' || !!editorState || !config.maskEnabled;
+    maskSummary.textContent = '打码样式 · ' + appearance.name;
+    maskLabel.textContent = appearance.control;
+    maskStrength.value = String(config.maskStrength);
+    maskValue.textContent = String(config.maskStrength) + '%';
+    for (const [id, choice] of maskChoices) choice.setAttribute('aria-pressed', String(id === config.maskStyle));
+    masks.configure(config.maskStyle, config.maskStrength);
+    masks.setPreview(!panel.hidden && !maskAppearance.hidden && maskAppearance.open ? maskedSample : null);
+  }
+  listen(maskAppearance, 'toggle', renderMaskControls);
+  listen(maskStrength, 'input', () => { config.maskStrength = Number(maskStrength.value); renderMaskControls(); });
+  listen(maskStrength, 'change', saveConfig);
   make('h4', 'qjs-selection-phrases-heading', panelScroll).textContent = '快捷语';
   const panelTools = make('div', 'qjs-selection-panel-tools', panelScroll);
   const tabs = make('div', 'qjs-selection-group-tabs', panelTools); tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', '快捷语分组');
@@ -447,6 +524,8 @@ export function installSelectionHelper() {
     empty.textContent = !config.groups.length ? '暂无分组' : '暂无快捷语';
     deleteToggle.checked = config.deleteEnabled; replaceToggle.checked = config.replaceEnabled;
     inlineEditToggle.checked = config.editEnabled;
+    deleteConfirmToggle.disabled = !config.deleteEnabled;
+    renderMaskControls();
     layoutOverlays();
   }
   function openPanel(mode) {
@@ -459,7 +538,7 @@ export function installSelectionHelper() {
   }
   function closePanel() {
     if (busy) return;
-    panel.hidden = true; panelMode = null; editorState = null; pending = null; schedule();
+    panel.hidden = true; panelMode = null; editorState = null; pending = null; masks.setPreview(null); schedule();
   }
   function openEditor(kind, item = null) {
     editorState = { kind, id: item?.id, group: activeGroup };
@@ -470,7 +549,15 @@ export function installSelectionHelper() {
     editError.textContent = ''; renderPanel();
     (kind === 'group' ? editName : editText).focus({ preventScroll: true });
   }
-  listen(deleteToggle, 'change', () => { config.deleteEnabled = deleteToggle.checked; saveConfig(); });
+  listen(deleteToggle, 'change', () => {
+    config.deleteEnabled = deleteToggle.checked; deleteConfirmToggle.disabled = !config.deleteEnabled; saveConfig();
+  });
+  listen(deleteConfirmToggle, 'change', () => { config.deleteConfirm = deleteConfirmToggle.checked; saveConfig(); });
+  listen(maskToggle, 'change', () => {
+    config.maskEnabled = maskToggle.checked;
+    if (!config.maskEnabled) { maskAppearance.open = false; masks.clear(); }
+    syncMaskFrames(); renderMaskControls(); saveConfig();
+  });
   listen(replaceToggle, 'change', () => { config.replaceEnabled = replaceToggle.checked; saveConfig(); });
   listen(inlineEditToggle, 'change', () => { config.editEnabled = inlineEditToggle.checked; saveConfig(); schedule(); });
   listen(groupAdd, 'click', () => openEditor('group'));
@@ -534,46 +621,99 @@ export function installSelectionHelper() {
     noticeTimer = host.setTimeout(() => { notice.hidden = true; }, 6000);
   }
   function position(el, point) { el.style.left = `${point.x}px`; el.style.top = `${point.y}px`; }
-  let inlineVisibilityTimer = 0, inlineSettleUntil = 0;
-  function settleInlineViewport() {
-    if (!inlineEdit) return;
-    inlineSettleUntil = Date.now() + 1600;
-    if (!inlineVisibilityTimer) checkInlineViewport();
-  }
-  function checkInlineViewport() {
-    inlineVisibilityTimer = 0;
-    if (!inlineEdit) return;
-    revealInlineCaret(); schedule();
-    if (Date.now() < inlineSettleUntil) inlineVisibilityTimer = host.setTimeout(checkInlineViewport, 60);
-  }
-  function revealInlineCaret() {
-    const edit = inlineEdit;
-    if (!edit || doc.activeElement !== edit.input) return;
-    const selection = host.getSelection();
-    const range = selection?.rangeCount && selection.getRangeAt(0).cloneRange();
-    const hasCaret = range && edit.input.contains(range.endContainer);
-    if (hasCaret) range.collapse(false);
-    const caretRect = () => {
-      const rect = hasCaret && range.getBoundingClientRect();
-      return rect?.height ? rect : edit.input.getClientRects()[0];
-    };
-    const v = viewport();
-    for (let parent = edit.input.parentElement; parent; parent = parent.parentElement) {
-      if (parent !== doc.scrollingElement && !/(auto|scroll)/.test(host.getComputedStyle(parent).overflowY)) continue;
-      const rect = caretRect(); if (!rect) return;
-      const bounds = parent === doc.scrollingElement ? { top: v.top, bottom: v.top + v.height } : parent.getBoundingClientRect();
-      const top = Math.max(bounds.top, v.top) + 16, bottom = Math.min(bounds.bottom, v.top + v.height) - 52;
-      if (bottom <= top) continue;
-      const delta = rect.top < top ? rect.top - top : rect.bottom > bottom ? rect.bottom - bottom : 0;
-      if (delta) parent.scrollTop += delta;
+  function beginInlineViewport(input, anchor) {
+    const chat = input.closest('#chat');
+    const parents = [];
+    const restorers = [];
+    for (let parent = input.parentElement; parent && chat?.contains(parent); parent = parent.parentElement) {
+      if (parent !== chat && !/(auto|scroll)/.test(host.getComputedStyle(parent).overflowY)) continue;
+      parents.push(parent);
+      for (const [property, next] of [['overflow-anchor', 'none'], ['scroll-behavior', 'auto']]) {
+        const value = parent.style.getPropertyValue(property), priority = parent.style.getPropertyPriority(property);
+        parent.style.setProperty(property, next, 'important');
+        restorers.push(() => {
+          if (parent.style.getPropertyValue(property) !== next || parent.style.getPropertyPriority(property) !== 'important') return;
+          if (value) parent.style.setProperty(property, value, priority);
+          else parent.style.removeProperty(property);
+        });
+      }
     }
+    const originalPadding = chat?.style.getPropertyValue('padding-bottom');
+    const paddingPriority = chat?.style.getPropertyPriority('padding-bottom');
+    const basePadding = chat ? parseFloat(host.getComputedStyle(chat).paddingBottom) || 0 : 0;
+    let padding = null, inset = 0, geometry, offset = anchor && anchor.bottom - viewport().top;
+    let wasVisible = true;
+    function restorePadding() {
+      if (padding == null || chat.style.getPropertyValue('padding-bottom') !== padding) return;
+      if (originalPadding) chat.style.setProperty('padding-bottom', originalPadding, paddingPriority);
+      else chat.style.removeProperty('padding-bottom');
+      padding = null;
+    }
+    function setPadding(next) {
+      if (!chat || next === inset) return;
+      inset = next;
+      if (!next) { restorePadding(); return; }
+      padding = String(basePadding + next) + 'px';
+      chat.style.setProperty('padding-bottom', padding, 'important');
+    }
+    function reveal(delta) {
+      for (const parent of parents) {
+        if (Math.abs(delta) < 1) break;
+        const previous = parent.scrollTop;
+        parent.scrollTop += delta;
+        delta -= parent.scrollTop - previous;
+      }
+    }
+    return {
+      update(v, actionsHeight, showCaret) {
+        const chatBounds = chat?.getBoundingClientRect();
+        const top = Math.max(v.top, chatBounds?.top ?? v.top);
+        const key = host.navigator.virtualKeyboard?.boundingRect;
+        const bottom = Math.min(v.top + v.height, chatBounds?.bottom ?? Infinity, key?.height ? key.top : Infinity);
+        const edge = Math.max(top, bottom);
+        const nextGeometry = [v.top, v.width, v.height, edge].join(',');
+        setPadding(Math.max(0, (chatBounds?.bottom ?? edge) - edge));
+        let rect = input.getBoundingClientRect();
+        const caretBottom = edge - Math.max(16, actionsHeight + 12);
+        if (showCaret && doc.activeElement === input && caretBottom > top + 16) {
+          const selection = host.getSelection();
+          const caret = doc.createRange();
+          if (selection?.focusNode && input.contains(selection.focusNode)) {
+            caret.setStart(selection.focusNode, selection.focusOffset); caret.collapse(true);
+          }
+          const focus = caret.getBoundingClientRect();
+          const target = focus.height ? focus : rect;
+          reveal(target.top < top + 16 ? target.top - top - 16 : Math.max(0, target.bottom - caretBottom));
+          rect = input.getBoundingClientRect();
+        } else if (nextGeometry !== geometry && offset != null) {
+          const target = v.top + offset;
+          const minimum = Math.min(edge, top + Math.min(rect.height, 24) + 8);
+          const desired = wasVisible && caretBottom >= minimum
+            ? Math.max(minimum, Math.min(caretBottom, target)) : target;
+          reveal(rect.bottom - desired);
+          rect = input.getBoundingClientRect();
+        }
+        offset = rect.bottom - v.top;
+        geometry = nextGeometry;
+        wasVisible = rect.bottom > top && rect.top < edge;
+        return { rect, top, bottom: edge, visible: wasVisible };
+      },
+      destroy() { restorePadding(); restorers.reverse().forEach(restore => restore()); },
+    };
   }
   function layoutOverlays() {
     const v = viewport();
     if (inlineEdit) {
-      const rect = inlineEdit.input.getBoundingClientRect();
       const bounds = inlineActions.getBoundingClientRect();
-      position(inlineActions, clampPoint(rect.right - bounds.width, rect.bottom + 8, bounds.width, bounds.height, v));
+      const { rect, top, bottom, visible } = inlineEdit.viewport.update(v, bounds.height, inlineEdit.showCaret);
+      inlineEdit.showCaret = false;
+      const below = rect.bottom + 8, above = rect.top - bounds.height - 8;
+      const y = below + bounds.height <= bottom - 4 ? below : above;
+      const show = visible && rect.right > v.left && rect.left < v.left + v.width
+        && y >= top + 4 && y + bounds.height <= bottom - 4;
+      inlineActions.style.visibility = show ? 'visible' : 'hidden';
+      if (show) position(inlineActions, { ...clampPoint(rect.right - bounds.width, y,
+        bounds.width, bounds.height, v), y });
     }
     // Fixed elements otherwise use the layout viewport, which can extend offscreen
     // when a mobile browser zooms, pans or changes its visible height.
@@ -788,13 +928,15 @@ export function installSelectionHelper() {
     return { id, area, range: range.cloneRange() };
   }
   function clearSelection() {
+    framePick?.doc.getSelection()?.removeAllRanges(); framePick = null;
     const selection = host.getSelection();
     if (areaOf(selection?.anchorNode)?.closest('#chat')) selection.removeAllRanges();
     endpointMemory = picked = null;
   }
   // Message reads and text alignment belong only to explicit button actions.
   function captureEditableSelection() {
-    if (blocked()) return null;
+    if (blocked() || currentFramePick()) return null;
+    masks.clear();
     const current = readSelection();
     if (!current) return null;
     const { id, area, range } = current;
@@ -828,7 +970,7 @@ export function installSelectionHelper() {
     if (busy) return;
     pending = null; overlay.hidden = true; accept.disabled = cancel.disabled = false; schedule();
   }
-  function reset() { cancelInlineEdit(); clearSelection(); pending = null; overlay.hidden = panel.hidden = true; panelMode = null; toolbar.hidden = true; schedule(); }
+  function reset() { cancelInlineEdit(); masks.clear(); masks.setPreview(null); clearSelection(); pending = null; overlay.hidden = panel.hidden = true; panelMode = null; toolbar.hidden = true; schedule(); }
   // Layout can change after selection, for example when an inline image loads.
   // Watch the active message and overlay only while they can affect placement.
   const selectionLayout = new ResizeObserver(schedule);
@@ -934,19 +1076,27 @@ export function installSelectionHelper() {
         else watchPlacement(null, null);
         return;
       }
-      picked = actionsEnabled() ? readSelection() : null;
+      const fromFrame = currentFramePick();
+      picked = fromFrame || (actionsEnabled() ? readSelection() : null);
+      trash.hidden ||= !!fromFrame; replace.hidden ||= !!fromFrame; pencil.hidden ||= !!fromFrame;
+      mask.hidden = !config.maskEnabled;
+      clearMasks.hidden = !config.maskEnabled || !masks.size;
       if (!picked) endpointMemory = null;
       toolbar.hidden = !picked;
       if (toolbar.hidden) watchPlacement(null, null);
       else watchPlacement(picked.area, toolbar);
       if (picked) {
-        const s = host.getSelection();
-        const range = picked.range, backwards = s.focusNode === range.startContainer && s.focusOffset === range.startOffset;
-        const focus = range.cloneRange(); focus.collapse(backwards);
-        let rect = focus.getBoundingClientRect();
-        if (!rect.height) {
-          const rects = range.getClientRects();
-          rect = rects[backwards ? 0 : rects.length - 1];
+        let backwards = false, rect;
+        if (fromFrame) rect = fromFrame.getAnchorRect();
+        else {
+          const s = host.getSelection(), range = picked.range;
+          backwards = s.focusNode === range.startContainer && s.focusOffset === range.startOffset;
+          const focus = range.cloneRange(); focus.collapse(backwards);
+          rect = focus.getBoundingClientRect();
+          if (!rect.height) {
+            const rects = range.getClientRects();
+            rect = rects[backwards ? 0 : rects.length - 1];
+          }
         }
         const v = readChatViewport(picked.area.closest('#chat')), bottom = v.top + v.height;
         if (!rect || !v.height || !v.width || rect.bottom <= v.top || rect.top >= bottom ||
@@ -970,8 +1120,8 @@ export function installSelectionHelper() {
     const edit = inlineEdit;
     if (!edit) return;
     inlineEdit = null;
-    host.clearTimeout(inlineVisibilityTimer); inlineVisibilityTimer = 0; inlineSettleUntil = 0;
     if (edit.container.contains(edit.input)) edit.container.replaceChildren(...edit.original);
+    edit.viewport.destroy();
     inlineActions.hidden = true;
     clearSelection(); schedule();
   }
@@ -980,6 +1130,7 @@ export function installSelectionHelper() {
     const p = captureEditableSelection();
     if (!p) return;
     const range = p.range.cloneRange();
+    const anchor = Array.from(range.getClientRects()).at(-1);
     const container = range.commonAncestorContainer.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement;
     const pathTo = node => {
       const path = [];
@@ -998,16 +1149,18 @@ export function installSelectionHelper() {
     input.setAttribute('role', 'textbox'); input.setAttribute('aria-label', '编辑选中文字'); input.setAttribute('aria-multiline', 'true');
     input.textContent = p.selected;
     range.insertNode(input);
-    inlineEdit = { p, container, original, input };
+    inlineEdit = { p, container, original, input, viewport: beginInlineViewport(input, anchor), showCaret: false };
     inlineActions.hidden = false; toolbar.hidden = true;
     input.focus({ preventScroll: true });
     const selection = host.getSelection(), caret = doc.createRange();
     caret.selectNodeContents(input); caret.collapse(false); selection.removeAllRanges(); selection.addRange(caret);
-    settleInlineViewport(); layoutOverlays(); schedule();
+    layoutOverlays(); schedule();
   });
   listen(inlineActions, 'pointerdown', e => e.preventDefault());
   listen(inlineCancel, 'click', cancelInlineEdit);
-  listen(doc, 'input', e => { if (inlineEdit?.input === e.target) { revealInlineCaret(); schedule(); } });
+  listen(doc, 'input', e => {
+    if (inlineEdit?.input === e.target) { inlineEdit.showCaret = true; schedule(); }
+  });
   listen(doc, 'keydown', e => {
     if (inlineEdit && e.key === 'Escape' && !e.isComposing && !busy) { e.preventDefault(); cancelInlineEdit(); }
   });
@@ -1027,11 +1180,24 @@ export function installSelectionHelper() {
     } catch (error) { console.error('[千机伞·选中文字助手]', error); notify('编辑或保存失败，请核对消息后再试。'); }
     finally { busy = false; schedule(); }
   });
+  listen(mask, 'click', () => {
+    if (!config.maskEnabled || blocked()) return;
+    const selection = currentFramePick() || readSelection();
+    if (selection && masks.apply(selection.range)) {
+      clearSelection(); toolbar.hidden = true; schedule();
+    }
+  });
+  listen(clearMasks, 'click', () => {
+    if (blocked()) return;
+    masks.clear(); clearSelection(); toolbar.hidden = true; schedule();
+  });
   listen(trash, 'click', () => {
     if (!config.deleteEnabled) return;
     const p = captureEditableSelection();
     if (!p) return;
-    pending = p; preview.textContent = p.text.slice(p.start, p.end);
+    pending = p;
+    if (!config.deleteConfirm) { void commitDelete(); return; }
+    preview.textContent = p.text.slice(p.start, p.end);
     overlay.hidden = false; toolbar.hidden = true;
     layoutOverlays();
     // Focus only a button, never an input, so the keyboard stays closed.
@@ -1061,7 +1227,7 @@ export function installSelectionHelper() {
     if (e.key === 'Escape') { e.preventDefault(); closeConfirm(); }
     if (e.key === 'Tab') { e.preventDefault(); (doc.activeElement === cancel ? accept : cancel).focus(); }
   });
-  listen(accept, 'click', async () => {
+  async function commitDelete() {
     const p = pending;
     if (!p || busy) return;
     if (blocked() || !sameSnapshot(p, snapshot(p.id))) { closeConfirm(); notify('消息或聊天已变化，已取消删除，请重新选择。'); return; }
@@ -1075,7 +1241,8 @@ export function installSelectionHelper() {
       await saveEditedMessage(p, next);
     } catch (e) { console.error('[千机伞·选中文字助手]', e); notify('删除或保存失败，请核对消息并刷新后再试。'); }
     finally { busy = false; pending = null; overlay.hidden = true; accept.disabled = cancel.disabled = false; schedule(); }
-  });
+  }
+  listen(accept, 'click', commitDelete);
   listen(doc, 'selectionchange', () => {
     if (actionsEnabled()) { protectEndpoints(); schedule(); }
   });
@@ -1090,18 +1257,12 @@ export function installSelectionHelper() {
   for (const type of ['load', 'transitionend', 'animationend']) {
     listen(doc, type, e => { if (watchedArea && e.target.closest?.('#chat') && canMoveSelection(e.target)) schedule(); }, true);
   }
-  listen(doc, 'scroll', () => {
-    if (inlineEdit && Date.now() < inlineSettleUntil && !inlineVisibilityTimer) checkInlineViewport();
-  }, { capture: true, passive: true });
-  listen(host, 'resize', () => { settleInlineViewport(); schedule(); });
+  listen(host, 'resize', scheduleVisibleUi);
   if (host.visualViewport) {
-    const viewportChanged = () => { settleInlineViewport(); schedule(); };
-    listen(host.visualViewport, 'resize', viewportChanged);
-    listen(host.visualViewport, 'scroll', () => {
-      if (Date.now() < inlineSettleUntil) revealInlineCaret();
-      schedule();
-    });
+    listen(host.visualViewport, 'resize', scheduleVisibleUi);
+    listen(host.visualViewport, 'scroll', scheduleVisibleUi);
   }
+  if (host.navigator.virtualKeyboard) listen(host.navigator.virtualKeyboard, 'geometrychange', scheduleVisibleUi);
   const c = context();
   function onEvent(name, fn) {
     const event = c.eventTypes?.[name]; if (!event || !c.eventSource?.on) return;
@@ -1126,7 +1287,7 @@ export function installSelectionHelper() {
   function cleanup() {
     if (disposed) return;
     disposed = true;
-    cancelInlineEdit();
+    cancelInlineEdit(); stopFrames?.(); stopFrames = null; masks.destroy();
     off.forEach(fn => { try { fn(); } catch {} }); nodes.forEach(el => el.remove());
     selectionLayout.disconnect();
     selectionContent.disconnect();
@@ -1149,6 +1310,6 @@ export function installSelectionHelper() {
     return false;
   };
   listen(doc, 'visibilitychange', schedule);
-  schedule();
+  syncMaskFrames(); schedule();
   return cleanup;
 }

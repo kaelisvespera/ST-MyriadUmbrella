@@ -5,7 +5,7 @@ import { dockCompatibility } from './dock-compat.js';
 // remain in their original document so document-level plugin handlers still work.
 // Selection actions follow the text. Ignore the retired built-in floating eye in old preferences.
 const selectionActions = ['toolbar', 'inline-actions', 'panel', 'confirm', 'notice', 'eye', 'delete',
-    'replace', 'inline-edit', 'inline-save', 'inline-cancel'].flatMap(name => [`qjs-selection-${name}`, `tsd-${name}`])
+    'replace', 'inline-edit', 'inline-save', 'inline-cancel', 'mask', 'clear-masks'].flatMap(name => [`qjs-selection-${name}`, `tsd-${name}`])
     .concat('qjs-selection-float');
 const panels = '#rbt-root,#rbt-shell-root,.rbt-float-menu,.rbt-float-asheet,' + selectionActions.map(id => '#' + id).join(',');
 const excluded = '#top-bar,#top-settings-holder,#send_form,#form_sheld,#rightNavHolder,#leftNavHolder,#st-tools-dock,.popup,dialog,' + panels;
