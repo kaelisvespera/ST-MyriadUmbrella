@@ -124,10 +124,8 @@ function buildPresetVuePromptListItems() {
         groupItemsById.set(group.id, item);
         items.push(item);
     }
-    // Reorder display groups without editing the native order sent to the model.
-    const orderedGroups = groupState.groups.map(group => groupItemsById.get(group.id));
-    let groupIndex = 0;
-    return items.map(item => item.type === "group" ? orderedGroups[groupIndex++] : item);
+    // Non-empty groups stay at their first prompt in the native preset order.
+    return items;
 }
 
 function createPresetVuePromptListRootComponent(vue, vueDraggableNext, model) {
