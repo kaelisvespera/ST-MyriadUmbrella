@@ -106,10 +106,10 @@ async function checkReleaseNotes(page) {
     assert.equal(await details.locator(".tool-release-copy").isVisible(), false);
     await details.locator("summary").press("Enter");
     assert.equal(await details.locator(".tool-release-copy").isVisible(), true);
+    assert.match(await details.innerText(), /v0\.1\.53/);
     assert.match(await details.innerText(), /v0\.1\.52/);
-    assert.match(await details.innerText(), /v0\.1\.51/);
     assert.equal(await details.locator('.tool-release-copy section').count(), 2);
-    assert.doesNotMatch(await details.innerText(), /v0\.1\.50/);
+    assert.doesNotMatch(await details.innerText(), /v0\.1\.51/);
     assert.equal(await details.evaluate(el => el.scrollWidth <= el.clientWidth + 2), true);
     assert.equal(await page.evaluate(() => window.notesTest.handleBack()), true);
     assert.equal(await details.locator(".tool-release-copy").isVisible(), false);
@@ -197,6 +197,55 @@ async function checkThemedPlacement(page) {
         }
         await style.evaluate(el => el.remove());
     }
+}
+
+async function checkFoldedSave(page) {
+    await page.evaluate(() => window.cleanup.openSettings());
+    await page.locator("#qjs-selection-enable-edit").evaluate(el => { if (!el.checked) el.click(); });
+    await page.locator("#qjs-selection-panel-close").click();
+    const top = await page.evaluate(() => {
+        const ctx = window.SillyTavern.getContext(), chat = document.getElementById('chat');
+        const body = chat.querySelector('.mes_text');
+        const raw = '<details><summary>Outer</summary><details><summary>Inner</summary><p>Above</p><p>Repeat phrase here.</p></details></details><details><summary>Other</summary><p>Repeat phrase here.</p></details>';
+        ctx.chat[0].mes = raw;
+        body.innerHTML = raw;
+        body.querySelectorAll('details')[0].open = true;
+        body.querySelectorAll('details')[1].open = true;
+        const rerender = () => {
+            const row = chat.querySelector('.mes');
+            const fresh = row.cloneNode(true);
+            fresh.querySelector('.mes_text').innerHTML = ctx.chat[0].mes;
+            row.replaceWith(fresh);
+            chat.scrollTop = 0;
+        };
+        ctx.updateMessageBlock = rerender;
+        ctx.updateMessages = () => { setTimeout(rerender, 24); };
+        ctx.eventSource.emit = async () => {};
+        const target = body.querySelector('details details p:last-child');
+        chat.scrollTop = 260;
+        return target.getBoundingClientRect().top - chat.getBoundingClientRect().top;
+    });
+    await page.evaluate(selectWord, 'Repeat phrase');
+    await page.locator('#qjs-selection-inline-edit').click();
+    const input = page.locator('.qjs-selection-inline-input');
+    await input.fill('Updated words');
+    await page.evaluate(() => mockKeyboardViewport(480));
+    await page.locator('#qjs-selection-inline-save').click();
+    await page.waitForFunction(() => window.SillyTavern.getContext().chat[0].mes.includes('Updated words here.'));
+    await page.evaluate(() => setTimeout(() => mockKeyboardViewport(844), 100));
+    await page.waitForTimeout(300);
+    const result = await page.evaluate(() => {
+        const chat = document.getElementById('chat');
+        const [outer, inner, other] = chat.querySelectorAll('.mes_text details');
+        return {open:[outer.open, inner.open, other.open],
+            top:inner.querySelector('p:last-child').getBoundingClientRect().top - chat.getBoundingClientRect().top,
+            edited:inner.querySelector('p:last-child').textContent,
+            untouched:other.querySelector('p').textContent};
+    });
+    assert.deepEqual(result.open, [true, true, false]);
+    assert.ok(Math.abs(result.top - top) < 3, JSON.stringify({top, result}));
+    assert.equal(result.edited, 'Updated words here.');
+    assert.equal(result.untouched, 'Repeat phrase here.');
 }
 
 async function checkGenerationLifecycle(page) {
@@ -424,6 +473,7 @@ async function run() {
         await checkInlineViewport(page);
         await checkActionSettings(page);
         await checkGenerationLifecycle(page);
+        await checkFoldedSave(page);
         assert.deepEqual(errors, []);
         await page.evaluate(() => window.cleanup());
     } finally { await browser.close(); }

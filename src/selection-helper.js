@@ -6,6 +6,7 @@ import { getHost, saveEditedMessage as saveHostMessage } from './host.js';
 import { readChatViewport, readPanelViewport as viewport } from './viewport.js';
 import { createSelectionMasks, maskStyles } from './selection-mask.js';
 import { observeMaskFrames } from './selection-mask-frames.js';
+import { afterEditViewport, detailsState, findFloorAnchor, floorAnchor, manualScrollEvents, restoreDetails, usableHeight, watchRenderedMessage } from './edit-position.js';
 
   function locateLocal(source, shown, from, to) {
     function unique(text, part) {
@@ -950,7 +951,15 @@ export function installSelectionHelper() {
       return null;
     }
     try { deleteSlice(snap.text, located.start, located.end); } catch { notify('无法安全定位选区，请重新选择。'); return null; }
-    return { ...snap, ...located, area, selected, range };
+    const target = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+    const folded = target.closest('details');
+    const chat = area.closest('#chat'), row = area.closest('.mes');
+    let position;
+    if (folded?.open && area.contains(folded) && chat && row) {
+      const anchor = floorAnchor(area, target, 'p,li,summary,pre,blockquote,h1,h2,h3,h4,h5,h6,td,th,div,details');
+      position = { chat, row, anchor, offset: anchor.top - chat.getBoundingClientRect().top, viewportHeight: usableHeight() };
+    }
+    return { ...snap, ...located, area, selected, range, position };
   }
   async function saveEditedMessage(p, next) {
     if (next === p.text) return;
@@ -962,8 +971,45 @@ export function installSelectionHelper() {
       writing = !disposed && !generationLocked() && sameSnapshot(p, snapshot(p.id));
       return writing;
     };
-    if (!sameSnapshot(p, snapshot(p.id)) || !await saveHostMessage(context(), p.id, p.token, next, isCurrent)) {
+    if (!sameSnapshot(p, snapshot(p.id))) {
       notify('消息或聊天已变化，请重新选择。');
+      return;
+    }
+    const position = p.position;
+    const rendered = () => !disposed && sameSnapshot({ ...p, text: next }, snapshot(p.id));
+    const chat = position?.chat;
+    const currentRow = () => chat?.isConnected && rendered() ? chat.querySelector('.mes[mesid="' + p.id + '"]') : null;
+    const states = position && detailsState(p.area);
+    let moved = false, cancelViewport;
+    const stopPositioning = () => { moved = true; cancelViewport?.(); };
+    const restore = () => {
+      const row = !moved && currentRow();
+      if (row) restoreDetails(row, states);
+    };
+    const watch = position && watchRenderedMessage(chat, position.row, currentRow, restore);
+    if (position) for (const type of manualScrollEvents) chat.addEventListener(type, stopPositioning, { capture: true, passive: true });
+    try {
+      if (!await saveHostMessage(context(), p.id, p.token, next, isCurrent)) {
+        notify('消息或会话已变化，请重新选择。');
+        return;
+      }
+      if (!watch || moved || !rendered()) return;
+      await watch.settle();
+      if (moved || !rendered()) return;
+      await new Promise(resolve => {
+        const stop = afterEditViewport(position.viewportHeight, resolve);
+        cancelViewport = () => { stop(); resolve(); };
+      });
+      const updated = !moved && currentRow();
+      const body = updated && updated.querySelector('.mes_text');
+      if (!body) return;
+      restoreDetails(updated, states);
+      const block = findFloorAnchor(body, position.anchor);
+      const delta = block.getBoundingClientRect().top - chat.getBoundingClientRect().top - position.offset;
+      if (Math.abs(delta) > 1) chat.scrollTo({ top: chat.scrollTop + delta, behavior: 'instant' });
+    } finally {
+      watch?.stop();
+      if (position) for (const type of manualScrollEvents) chat.removeEventListener(type, stopPositioning, true);
     }
   }
   function closeConfirm() {

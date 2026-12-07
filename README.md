@@ -2,7 +2,7 @@
 
 Android **0.2.5** 已正式发布：[下载安装包](https://github.com/atonal519/ST-MyriadUmbrella/releases/download/apk-v0.2.5/qianjisan-0.2.5.apk) · [源码与构建说明](android/README.md)。已有 0.1.6 及以上试用版可在 App 首页右上角检查更新，按系统提示覆盖安装。APK 与下方酒馆扩展分别更新。
 
-前端插件当前为 **0.1.52**，基于 Atonal 的千机伞 0.1.6，适配 TauriTavern 2.5.1。 [千机伞原版仓库](https://github.com/atonal519/ST-MyriadUmbrella)
+前端插件当前为 **0.1.53**，基于 Atonal 的千机伞 0.1.6，适配 TauriTavern 2.5.1。 [千机伞原版仓库](https://github.com/atonal519/ST-MyriadUmbrella)
 
 在酒馆的“扩展 → 安装扩展”中填入仓库地址，安装后刷新页面：
 
