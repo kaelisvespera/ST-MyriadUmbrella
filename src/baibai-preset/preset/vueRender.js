@@ -118,7 +118,16 @@ function buildPresetVuePromptListItems() {
         items.push(item);
     }
 
-    return items;
+    for (const group of groupState.groups) {
+        if (groupItemsById.has(group.id)) continue;
+        const item = { id: "group:" + group.id, type: "group", groupId: group.id, group, name: group.name, collapsed: group.collapsed, enabled: group.enabled, count: 0, children: [] };
+        groupItemsById.set(group.id, item);
+        items.push(item);
+    }
+    // Reorder display groups without editing the native order sent to the model.
+    const orderedGroups = groupState.groups.map(group => groupItemsById.get(group.id));
+    let groupIndex = 0;
+    return items.map(item => item.type === "group" ? orderedGroups[groupIndex++] : item);
 }
 
 function createPresetVuePromptListRootComponent(vue, vueDraggableNext, model) {

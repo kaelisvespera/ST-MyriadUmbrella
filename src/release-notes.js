@@ -1,4 +1,4 @@
-export const releaseVersion = '0.1.53';
+export const releaseVersion = '0.1.54';
 
 export const releaseNotesHtml = `
 <details class="tool-sheet tool-disclosure tool-release-notes">
@@ -7,13 +7,13 @@ export const releaseNotesHtml = `
         <section>
             <h4>本版 · v${releaseVersion}</h4>
             <ul>
-                <li>修复选中文字助手修改折叠块内文字后跳位：保留折叠块的展开状态，并回到刚才的段落。</li>
+                <li>开启预设分组后，与 Zero 1.0.2 双向同步当前预设的分组和条目归属。</li>
             </ul>
         </section>
         <section>
-            <h4>上一版 · v0.1.52</h4>
+            <h4>上一版 · v0.1.53</h4>
             <ul>
-                <li>修复 ST / TT 执行斜杠命令后，选中文字助手无法再次打开的问题，不用重启酒馆。</li>
+                <li>修复选中文字助手修改折叠块内文字后跳位：保留折叠块的展开状态，并回到刚才的段落。</li>
             </ul>
         </section>
     </div>

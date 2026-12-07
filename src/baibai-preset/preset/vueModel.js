@@ -2,8 +2,7 @@ import { t } from '@sillytavern/scripts/i18n';
 import { callGenericPopup, POPUP_TYPE } from '@sillytavern/scripts/popup';
 import { uuidv4 } from '@sillytavern/scripts/utils';
 import { refreshPromptManagerTokensDebounced } from './constants.js';
-import { getPresetPromptGroupState, normalizePresetPromptGroupState, savePresetPromptGroupSettings } from './groupState.js';
-import { removeUnusedPresetPromptGroups } from './pendingChanges.js';
+import { getPresetPromptGroupRuntimePresetName, getPresetPromptGroupState, normalizePresetPromptGroupState, savePresetPromptGroupSettings } from './groupState.js';
 import { closePresetVuePromptSearch, isPresetVuePromptSearchFiltering, isPresetVuePromptSearchOpen, togglePresetVuePromptSearchGroupCollapsed } from './search.js';
 import { updatePresetEffectiveTokenHeaderDisplay } from './switchFast.js';
 import { clearPresetVuePromptGroupBodyUnmountTimer, getPresetVuePromptListManagerState, runPresetVuePromptBodyHeightTransition, schedulePresetVuePromptGroupBodyUnmount, schedulePresetVuePromptListManagerSync, setPresetVuePromptGroupBodyMounted, syncPresetVuePromptListManagerState } from './vueList.js';
@@ -137,7 +136,6 @@ async function finishPresetVuePromptGroupRangeSelection(model) {
         groupState.prompts[promptId] = { groupId };
     }
 
-    removeUnusedPresetPromptGroups(groupState);
     getPresetVuePromptListManagerState().dragSnapshot = null;
     cancelPresetVuePromptGroupRangeSelection(model);
     savePresetPromptGroupSettings();
@@ -398,8 +396,9 @@ function togglePresetVuePromptGroupEnabled(groupId) {
 }
 
 async function renamePresetVuePromptGroup(groupId) {
-    const groupState = getPresetPromptGroupState();
-    const group = groupState.groups.find(group => group.id === groupId);
+    const presetName = getPresetPromptGroupRuntimePresetName();
+    let groupState = getPresetPromptGroupState();
+    let group = groupState.groups.find(group => group.id === groupId);
 
     if (!group) {
         return;
@@ -421,14 +420,19 @@ async function renamePresetVuePromptGroup(groupId) {
         return;
     }
 
+    if (presetName !== getPresetPromptGroupRuntimePresetName()) return;
+    groupState = getPresetPromptGroupState();
+    group = groupState.groups.find(group => group.id === groupId);
+    if (!group) return;
     group.name = trimmedName;
     savePresetPromptGroupSettings();
     syncPresetVuePromptListManagerState();
 }
 
 async function deletePresetVuePromptGroup(groupId) {
-    const groupState = getPresetPromptGroupState();
-    const group = groupState.groups.find(group => group.id === groupId);
+    const presetName = getPresetPromptGroupRuntimePresetName();
+    let groupState = getPresetPromptGroupState();
+    let group = groupState.groups.find(group => group.id === groupId);
 
     if (!group) {
         return;
@@ -440,6 +444,10 @@ async function deletePresetVuePromptGroup(groupId) {
         return;
     }
 
+    if (presetName !== getPresetPromptGroupRuntimePresetName()) return;
+    groupState = getPresetPromptGroupState();
+    group = groupState.groups.find(group => group.id === groupId);
+    if (!group) return;
     groupState.groups = groupState.groups.filter(group => group.id !== groupId);
 
     for (const [promptId, meta] of Object.entries(groupState.prompts ?? {})) {

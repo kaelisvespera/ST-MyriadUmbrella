@@ -6,7 +6,7 @@ import { escapeHtml, uuidv4 } from '@sillytavern/scripts/utils';
 import { beginOpenAiPresetRenameSaveGate, markOpenAiPresetRenameSaveGateRenamed } from './renameSave.js';
 import { PRESET_COMPAT_ENTRY_GROUPING_EXTENSION_PATH, PRESET_GROUP_COMPAT_CHOICE_RESULT_BASE, PRESET_GROUP_EXTENSION_PATH, PRESET_GROUP_PRESET_DELETED_HANDLER_KEY, PRESET_GROUP_PRESET_IMPORT_HANDLER_KEY, PRESET_GROUP_PRESET_RENAMED_HANDLER_KEY } from './constants.js';
 import { preparePromptManagerCustomDragList } from './dragCustom.js';
-import { flushScheduledPresetVuePromptOrderSave, getOpenAiPresetSaveRequestStates, getPendingOpenAiPresetSaves, getPendingPresetPromptGroupSaves, getPendingPresetPromptServiceSaves, getPresetPromptSaveRevisions, markOpenAiPresetSavePending, markPresetPromptGroupSettingsSavePending } from './pendingChanges.js';
+import { flushScheduledPresetVuePromptOrderSave, getOpenAiPresetSaveRequestStates, getPendingOpenAiPresetSaves, getPendingPresetPromptGroupSaves, getPendingPresetPromptServiceSaves, getPresetPromptSaveRevisions, markOpenAiPresetSavePending, markPresetPromptGroupSettingsSavePending, saveOpenAiPresetAfterPendingRuntimeCommit } from './pendingChanges.js';
 import { LOG_PREFIX, extensionState } from './state.js';
 import { getObjectPath, isPresetGroupingEnabled, readCurrentPresetExtensionField, setObjectPath } from './util.js';
 import { getPresetVuePromptListManagerState, getPromptManagerListElement, isPresetVuePromptListManagerActive, schedulePresetVuePromptListManagerSync, syncPresetVuePromptListManagerState } from './vueList.js';
@@ -392,12 +392,49 @@ function getCurrentPresetPromptOrderIds() {
         .filter(Boolean);
 }
 
+const groupBridgeKey = Symbol.for('st-myriad-umbrella:preset-groups:v1');
+const sharedGroupsChanged = 'st-myriad-umbrella:preset-groups-changed';
+
+export function installSharedPresetGroupsBridge() {
+    const canEdit = presetName => Boolean(presetName && isPresetGroupingEnabled()
+        && oai_settings?.preset_settings_openai === presetName
+        && getCurrentPresetPromptOrderIds().length);
+    const bridge = {
+        canEdit,
+        write(presetName, data) {
+            if (!canEdit(presetName)) return false;
+            const groupState = { ...structuredClone(data), version: 1 };
+            normalizePresetPromptGroupState(groupState, new Set(getCurrentPresetPromptOrderIds()));
+            const current = readCurrentPresetPromptGroupExtensionState();
+            if (current && JSON.stringify(groupState.groups) === JSON.stringify(current.groups)
+                && JSON.stringify(groupState.prompts) === JSON.stringify(current.prompts)) return true;
+            const payload = { presetName, groupState, syncKey: presetName + ":" + JSON.stringify(groupState) };
+            extensionState.presetPromptGroupRuntimePresetName = presetName;
+            extensionState.presetPromptGroupRuntimeState = structuredClone(groupState);
+            applyPresetPromptGroupExtensionPayloadToMemory(payload);
+            markPresetPromptGroupSettingsSavePending(payload);
+            void saveOpenAiPresetAfterPendingRuntimeCommit({ groupPayload: payload });
+            schedulePresetVuePromptListManagerSync(0);
+            document.dispatchEvent(new Event(sharedGroupsChanged));
+            return true;
+        },
+    };
+    globalThis[groupBridgeKey] = bridge;
+    document.dispatchEvent(new Event(sharedGroupsChanged));
+    return () => {
+        if (globalThis[groupBridgeKey] !== bridge) return;
+        delete globalThis[groupBridgeKey];
+        document.dispatchEvent(new Event(sharedGroupsChanged));
+    };
+}
+
 function savePresetPromptGroupSettings({ force = false } = {}) {
     const payload = getCurrentPresetPromptGroupExtensionPayload();
     const changed = syncCurrentPresetPromptGroupStateToPresetExtensionField({ force, persist: false, payload });
 
     if (changed) {
         markPresetPromptGroupSettingsSavePending(payload);
+        document.dispatchEvent(new Event(sharedGroupsChanged));
     }
 
     return changed;
@@ -419,7 +456,7 @@ function getCurrentPresetPromptGroupExtensionPayload() {
     const groupState = getSerializableCurrentPresetPromptGroupState(promptIds);
     const existingPresetGroupState = readCurrentPresetExtensionField(PRESET_GROUP_EXTENSION_PATH);
 
-    if (!hasPresetPromptGroupStateData(groupState) && !existingPresetGroupState) {
+    if (!groupState.groups.length && !existingPresetGroupState) {
         return null;
     }
 

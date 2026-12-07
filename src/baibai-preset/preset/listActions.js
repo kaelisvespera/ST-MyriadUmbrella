@@ -8,7 +8,7 @@ import { preparePromptManagerCustomDragList } from './dragCustom.js';
 import { removeCurrentPresetPromptFavorite, toggleCurrentPresetPromptFavorite } from './favorites.js';
 import { addPresetPromptToGlobalLibrary, createPresetGlobalLibraryGroup, deletePresetGlobalLibraryGroup, deletePresetGlobalPromptLibraryItem, deleteSelectedPresetGlobalLibraryItems, editPresetGlobalPromptLibraryItem, getPresetGlobalLibraryGroupIdFromAction, getPresetGlobalLibraryItemIdFromAction, getPresetPromptIdFromAction, insertPresetGlobalPromptLibraryItemToCurrentPreset, insertSelectedPresetGlobalLibraryItemsToCurrentPreset, isPresetPromptAssignedToExistingGroup, moveSelectedPresetGlobalLibraryItemsToGroup, renamePresetGlobalLibraryGroup, togglePresetGlobalLibrarySelectedItem, togglePresetGlobalLibrarySelecting } from './globalLibrary.js';
 import { getCurrentPresetPromptOrderIds, getPresetPromptGroupState, normalizePresetPromptGroupState, savePresetPromptGroupSettings } from './groupState.js';
-import { flushPendingPresetPromptChanges, markOpenAiPresetSavePending, markPresetPromptServiceSettingsSavePending, removeUnusedPresetPromptGroups } from './pendingChanges.js';
+import { flushPendingPresetPromptChanges, markOpenAiPresetSavePending, markPresetPromptServiceSettingsSavePending } from './pendingChanges.js';
 import { saveOpenAiPresetAfterPromptEdit } from './saveToggle.js';
 import { LOG_PREFIX, settings } from './state.js';
 import { isPromptManagerReadyForFastPresetSwitch, renderPromptManagerListWithoutTokenStats } from './switchFast.js';
@@ -398,7 +398,6 @@ function cleanupDeletedPresetPromptGroupState(promptId) {
     }
 
     delete groupState.prompts[promptId];
-    removeUnusedPresetPromptGroups(groupState);
     normalizePresetPromptGroupState(groupState, new Set(getCurrentPresetPromptOrderIds()));
     return savePresetPromptGroupSettings();
 }

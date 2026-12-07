@@ -4,12 +4,12 @@ import { oai_settings, openai_setting_names, openai_settings, promptManager, set
 import { callGenericPopup, POPUP_TYPE } from '@sillytavern/scripts/popup';
 import { getPresetManager } from '@sillytavern/scripts/preset-manager';
 import { finishOpenAiPresetRenameSaveGateAfterFinalSave, getOpenAiPresetRenameSaveGate, getOpenAiPresetSaveStateName, isOpenAiPresetRenameSaveGateActive } from './renameSave.js';
-import { LEFT_NAV_PANEL_SELECTOR, OPENAI_PRESET_EXPORT_SELECTOR, OPENAI_PRESET_UPDATE_SELECTOR, PRESET_EXPORT_PENDING_CHANGES_HANDLER_KEY, PRESET_PENDING_CHANGES_FOCUSOUT_CHECK_DELAY_MS, PRESET_PENDING_CHANGES_LIFECYCLE_HANDLER_KEY, PRESET_PENDING_CHANGES_VISIBILITY_CHECK_DELAY_MS, PRESET_PENDING_CHANGES_VISIBILITY_FALLBACK_DELAY_MS, PRESET_UPDATE_PENDING_CHANGES_HANDLER_KEY } from './constants.js';
+import { LEFT_NAV_PANEL_SELECTOR, OPENAI_PRESET_EXPORT_SELECTOR, OPENAI_PRESET_UPDATE_SELECTOR, PRESET_EXPORT_PENDING_CHANGES_HANDLER_KEY, PRESET_GROUP_EXTENSION_PATH, PRESET_PENDING_CHANGES_FOCUSOUT_CHECK_DELAY_MS, PRESET_PENDING_CHANGES_LIFECYCLE_HANDLER_KEY, PRESET_PENDING_CHANGES_VISIBILITY_CHECK_DELAY_MS, PRESET_PENDING_CHANGES_VISIBILITY_FALLBACK_DELAY_MS, PRESET_UPDATE_PENDING_CHANGES_HANDLER_KEY } from './constants.js';
 import { isPromptManagerReadyForCustomDrag } from './dragCustom.js';
 import { applyPresetPromptGroupExtensionPayloadToMemory, getCurrentPresetPromptGroupExtensionPayload, getPresetPromptGroupRuntimePresetName, getPresetPromptGroupState, normalizePresetPromptGroupState, savePresetPromptGroupSettings } from './groupState.js';
 import { triggerOpenAiPresetUpdateAndWait, waitForOpenAiPresetUpdateRequest } from './saveToggle.js';
 import { LOG_PREFIX, extensionState, settings } from './state.js';
-import { areStringArraysEqual, isPresetGroupingEnabled } from './util.js';
+import { areStringArraysEqual, isPresetGroupingEnabled, setObjectPath } from './util.js';
 import { getPresetVuePromptListManagerState } from './vueList.js';
 import { getPresetVuePromptFlatIds, getPresetVuePromptItemsFromModel, sanitizePresetVuePromptListModel } from './vueModel.js';
 
@@ -85,17 +85,22 @@ function installPresetUpdatePendingChangesGuard() {
     document.addEventListener('click', handler, true);
 }
 
-async function saveOpenAiPresetAfterPendingRuntimeCommit() {
-    const currentPresetName = oai_settings?.preset_settings_openai;
+async function saveOpenAiPresetAfterPendingRuntimeCommit({ groupPayload = null } = {}) {
+    const currentPresetName = groupPayload?.presetName ?? oai_settings?.preset_settings_openai;
     if (!currentPresetName) {
         return;
     }
 
     const saveState = getOpenAiPresetSaveRequestState(currentPresetName);
     const requestedRevision = getPresetPromptSaveRevision(currentPresetName);
-    syncOpenAiPromptManagerStateToSettings();
     saveState.requestedRevision = Math.max(saveState.requestedRevision ?? -1, requestedRevision);
-    saveState.requestedSnapshot = getChatCompletionPresetFromSettings(oai_settings);
+    if (!groupPayload) {
+        syncOpenAiPromptManagerStateToSettings();
+        saveState.requestedSnapshot = getChatCompletionPresetFromSettings(oai_settings);
+        saveState.requestedGroups = null;
+    } else if (!saveState.requestedSnapshot) {
+        saveState.requestedGroups = groupPayload.groupState;
+    }
 
     if (saveState.promise) {
         await saveState.promise.catch(() => {});
@@ -139,8 +144,22 @@ async function runOpenAiPresetSaveRequestQueue(saveState) {
     while (saveState.requestedRevision !== null) {
         const requestedRevision = saveState.requestedRevision;
         const requestedSnapshot = saveState.requestedSnapshot;
+        const requestedGroups = saveState.requestedGroups;
         saveState.requestedRevision = null;
         saveState.requestedSnapshot = null;
+        saveState.requestedGroups = null;
+
+        if (requestedGroups) {
+            const name = saveState.presetName;
+            const cached = getPresetManager("openai")?.getCompletionPresetByName(name);
+            if (!cached) throw new Error("Preset is no longer available: " + name);
+            const preset = structuredClone(cached);
+            preset.extensions ??= {};
+            setObjectPath(preset.extensions, PRESET_GROUP_EXTENSION_PATH, requestedGroups);
+            await saveOpenAiPresetSnapshot(name, preset, { revision: requestedRevision });
+            await saveSettings();
+            continue;
+        }
 
         let presetName = saveState.presetName;
         await commitPendingPresetPromptChangesToRuntime(presetName);
@@ -165,6 +184,7 @@ async function runOpenAiPresetSaveRequestQueue(saveState) {
         if (saveState.requestedRevision !== null && saveState.requestedRevision <= savedRevision) {
             saveState.requestedRevision = null;
             saveState.requestedSnapshot = null;
+            saveState.requestedGroups = null;
         }
 
         await saveSettings();
@@ -1049,8 +1069,6 @@ function savePresetVuePromptGroupAssignments(assignments, { persist = true } = {
     normalizePresetPromptGroupState(groupState, validPromptIds);
     const validGroupIds = new Set(groupState.groups.map(group => group.id));
     const nextPrompts = {};
-    const usedGroupIds = new Set();
-
     for (const promptId of validPromptIds) {
         const groupId = assignments?.[promptId];
 
@@ -1059,26 +1077,16 @@ function savePresetVuePromptGroupAssignments(assignments, { persist = true } = {
         }
 
         nextPrompts[promptId] = { groupId };
-        usedGroupIds.add(groupId);
     }
 
     groupState.prompts = nextPrompts;
-    groupState.groups = groupState.groups.filter(group => usedGroupIds.has(group.id));
+    const visibleOrder = new Map(getPresetVuePromptListManagerState().state?.items.filter(item => item.type === "group").map((item, index) => [item.groupId, index]));
+    for (const group of groupState.groups) group.order = visibleOrder.get(group.id) ?? group.order;
     normalizePresetPromptGroupState(groupState, validPromptIds);
 
     if (persist) {
         savePresetPromptGroupSettings();
     }
-}
-
-function removeUnusedPresetPromptGroups(groupState) {
-    const usedGroupIds = new Set(
-        Object.values(groupState.prompts ?? {})
-            .map(meta => meta?.groupId)
-            .filter(Boolean),
-    );
-
-    groupState.groups = groupState.groups.filter(group => usedGroupIds.has(group.id));
 }
 
 function updatePresetVuePromptItemEnabled(promptId, enabled) {
@@ -1147,7 +1155,6 @@ export {
     markPresetPromptServiceSettingsSavePending,
     performOpenAiPresetSnapshotSave,
     removePresetPromptManagerVisibilityWatch,
-    removeUnusedPresetPromptGroups,
     runOpenAiPresetSaveRequestQueue,
     saveOpenAiPresetAfterPendingRuntimeCommit,
     saveOpenAiPresetSnapshot,

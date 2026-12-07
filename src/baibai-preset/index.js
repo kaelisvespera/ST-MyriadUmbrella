@@ -4,13 +4,14 @@ import { getObjectPath, setObjectPath } from './preset/util.js';
 import { installZeroPresetSaveBridge } from './preset/zero-groups.js';
 import { event_types, eventSource } from '@sillytavern/script';
 import { oai_settings, promptManager } from '@sillytavern/scripts/openai';
-import { applyPresetGroupDeletedCleanup, applyPresetGroupImportCleanup, applyPresetPromptGroupExtensionPayloadToMemory, removePresetGroupEventHandlers, resetPresetPromptGroupRuntimeState } from './preset/groupState.js';
+import { applyPresetGroupDeletedCleanup, applyPresetGroupImportCleanup, applyPresetPromptGroupExtensionPayloadToMemory, installSharedPresetGroupsBridge, removePresetGroupEventHandlers, resetPresetPromptGroupRuntimeState } from './preset/groupState.js';
 import { installPresetRenameSaveTracking, removePresetRenameSaveTracking } from './preset/renameSave.js';
 import { applyPresetSaveOptimization, applyPresetToggleOptimization } from './preset/saveToggle.js';
 import { configurePresetOptimizations, settings, setPresetGroupingEnabled } from './preset/state.js';
 import { applyPresetGrouping, rebuildPresetVuePromptListDraggable, refreshPresetVuePromptListControlsLayout, schedulePresetVuePromptListManagerSync } from './preset/vueList.js';
 
 let removeZeroBridge;
+let removeSharedGroupsBridge;
 const refresh = () => schedulePresetVuePromptListManagerSync(0);
 const hostEvents = [
     event_types.OAI_PRESET_CHANGED_AFTER,
@@ -63,6 +64,7 @@ export function enablePresetGrouping(config, saveDragLock) {
             refresh();
         },
     });
+    removeSharedGroupsBridge = installSharedPresetGroupsBridge();
     installPresetRenameSaveTracking();
     applyPresetGroupDeletedCleanup();
     applyPresetGroupImportCleanup();
@@ -77,6 +79,8 @@ export function disablePresetGrouping() {
     setPresetGroupingEnabled(false);
     removeZeroBridge?.();
     removeZeroBridge = undefined;
+    removeSharedGroupsBridge?.();
+    removeSharedGroupsBridge = undefined;
     for (const event of hostEvents) eventSource.removeListener(event, refresh);
     applyPresetGrouping();
     removePresetGroupEventHandlers();
