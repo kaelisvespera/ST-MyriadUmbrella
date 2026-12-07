@@ -139,7 +139,7 @@ import { observeMaskFrames } from './selection-mask-frames.js';
 export function installSelectionHelper() {
   const host = window, doc = document;
   const context = getHost;
-  let picked = null, pending = null, busy = false, generating = false, frame = 0, disposed = false;
+  let picked = null, pending = null, busy = false, frame = 0, disposed = false;
   let inlineEdit = null;
   let endpointMemory = null, endpointScrollAt = -Infinity;
   let config = readConfig().selectionHelperOptions;
@@ -746,7 +746,7 @@ export function installSelectionHelper() {
   }
   function generationLocked() {
     const c = context();
-    return generating || !!(c.streamingProcessor && !c.streamingProcessor.isFinished)
+    return !!(c.streamingProcessor && !c.streamingProcessor.isFinished)
       || doc.body.matches('[data-generating="true"],[data-swiping="true"]');
   }
   function blocked() { return busy || generationLocked(); }
@@ -1268,14 +1268,13 @@ export function installSelectionHelper() {
     const event = c.eventTypes?.[name]; if (!event || !c.eventSource?.on) return;
     c.eventSource.on(event, fn); off.push(() => c.eventSource.removeListener(event, fn));
   }
-  onEvent('GENERATION_STARTED', (type, options, dryRun) => {
-    // ST emits STARTED for prompt-only dry runs, but returns without ENDED.
-    if (dryRun === true) return;
-    generating = true; reset();
+  // ST/TT emit STARTED before parsing slash commands; early exits may never emit ENDED.
+  // Reset the old selection after commands, but let host state alone gate destructive actions.
+  onEvent('GENERATION_AFTER_COMMANDS', (_type, _options, dryRun) => {
+    if (dryRun !== true) reset();
   });
-  onEvent('GENERATION_ENDED', () => { generating = false; schedule(); });
-  onEvent('GENERATION_STOPPED', () => { generating = false; schedule(); });
-  onEvent('CHAT_CHANGED', () => { generating = false; });
+  onEvent('GENERATION_ENDED', schedule);
+  onEvent('GENERATION_STOPPED', schedule);
   for (const name of ['MESSAGE_RECEIVED', 'USER_MESSAGE_RENDERED', 'CHARACTER_MESSAGE_RENDERED']) onEvent(name, schedule);
   const stateObserver = new MutationObserver(() => {
     if (doc.body.matches('[data-generating="true"],[data-swiping="true"]')) reset();

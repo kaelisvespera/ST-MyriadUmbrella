@@ -106,10 +106,10 @@ async function checkReleaseNotes(page) {
     assert.equal(await details.locator(".tool-release-copy").isVisible(), false);
     await details.locator("summary").press("Enter");
     assert.equal(await details.locator(".tool-release-copy").isVisible(), true);
-    assert.match(await details.innerText(), /v0\.1\.50/);
+    assert.match(await details.innerText(), /v0\.1\.52/);
     assert.match(await details.innerText(), /v0\.1\.51/);
     assert.equal(await details.locator('.tool-release-copy section').count(), 2);
-    assert.doesNotMatch(await details.innerText(), /v0\.1\.49/);
+    assert.doesNotMatch(await details.innerText(), /v0\.1\.50/);
     assert.equal(await details.evaluate(el => el.scrollWidth <= el.clientWidth + 2), true);
     assert.equal(await page.evaluate(() => window.notesTest.handleBack()), true);
     assert.equal(await details.locator(".tool-release-copy").isVisible(), false);
@@ -199,6 +199,56 @@ async function checkThemedPlacement(page) {
     }
 }
 
+async function checkGenerationLifecycle(page) {
+    await page.locator('#chat').evaluate(el => { el.scrollTop = 0; });
+    const toolbar = page.locator('#qjs-selection-toolbar');
+    const choose = () => page.evaluate(selectWord, '\u793a\u4f8b');
+    const emit = (name, dryRun = false) => page.evaluate(([type, dry]) =>
+        window.emitGeneration(type, 'normal', {}, dry), [name, dryRun]);
+
+    // Command-only/invalid command: native starts its pipeline, then exits without ENDED or STOPPED.
+    await emit('GENERATION_STARTED');
+    await choose();
+    await toolbar.waitFor({state: 'visible'});
+
+    // Prompt-only inspection must not take away a visible selection.
+    await emit('GENERATION_STARTED', true);
+    await emit('GENERATION_AFTER_COMMANDS', true);
+    assert.equal(await toolbar.isVisible(), true);
+
+    // The same STARTED event can eventually lead to real non-streaming generation.
+    await emit('GENERATION_STARTED');
+    await emit('GENERATION_AFTER_COMMANDS');
+    await page.evaluate(() => { document.body.dataset.generating = 'true'; });
+    await choose();
+    await toolbar.waitFor({state: 'hidden'});
+    await emit('GENERATION_ENDED');
+    await choose();
+    await sample(page);
+    assert.equal(await toolbar.isVisible(), false, 'host still reports an active generation');
+    await page.evaluate(() => { delete document.body.dataset.generating; });
+    await choose();
+    await toolbar.waitFor({state: 'visible'});
+
+    // Swiping and a live stream both suppress selection, independent of terminal events.
+    await page.evaluate(() => { document.body.dataset.swiping = 'true'; });
+    await choose();
+    await toolbar.waitFor({state: 'hidden'});
+    await page.evaluate(() => {
+        const c = window.SillyTavern.getContext();
+        c.streamingProcessor = {isFinished: false};
+        delete document.body.dataset.swiping;
+    });
+    await choose();
+    await toolbar.waitFor({state: 'hidden'});
+    await page.evaluate(() => {
+        window.SillyTavern.getContext().streamingProcessor.isFinished = true;
+        window.emitGeneration('GENERATION_STOPPED');
+    });
+    await choose();
+    await toolbar.waitFor({state: 'visible'});
+}
+
 async function run() {
     const browser = await chromium.launch({headless: true, executablePath: process.env.CHROMIUM_PATH});
     try {
@@ -220,6 +270,16 @@ async function run() {
             const chat = [{mes: document.querySelector('.mes_text').textContent, swipe_id: 0}];
             const ctx = {chat, chatId: 'reading', characterId: 1,
                 extensionSettings: {st_tavern_tools: {selectionHelperOptions: {persistentEye: true}}}, saveSettingsDebounced() {}};
+            const events = new Map();
+            ctx.eventTypes = Object.fromEntries(['GENERATION_STARTED', 'GENERATION_AFTER_COMMANDS',
+                'GENERATION_ENDED', 'GENERATION_STOPPED'].map(name => [name, name]));
+            ctx.eventSource = {
+                on(name, fn) { if (!events.has(name)) events.set(name, new Set()); events.get(name).add(fn); },
+                removeListener(name, fn) { events.get(name)?.delete(fn); },
+            };
+            window.emitGeneration = (name, ...args) => {
+                for (const fn of events.get(name) ?? []) fn(...args);
+            };
             window.SillyTavern = {getContext: () => ctx};
             const {installSelectionHelper} = await import('/src/selection-helper.js');
             window.cleanup = installSelectionHelper();
@@ -363,6 +423,7 @@ async function run() {
         await checkReleaseNotes(page);
         await checkInlineViewport(page);
         await checkActionSettings(page);
+        await checkGenerationLifecycle(page);
         assert.deepEqual(errors, []);
         await page.evaluate(() => window.cleanup());
     } finally { await browser.close(); }
