@@ -784,6 +784,7 @@ export function installDropdownBeautify(mode) {
         }
 
         let validOptionCount = 0;
+        const optionIndex = new Map(Array.from(originalSelect.options, (option, index) => [option, index]));
         const realOptionByDiv = new WeakMap();   // 【修复4】备选 div → 真实 <option> 元素
         const createOptionDiv = (optionNode) => {
             if (optionNode.disabled || optionNode.parentElement?.matches('optgroup:disabled') || optionNode.style?.display === 'none') return null;
@@ -803,8 +804,8 @@ export function installDropdownBeautify(mode) {
             // 【修复4】识别"真 option"：跨文档不能用 instanceof，用 nodeType/tagName 判断
             const isRealOption = !!(optionNode && optionNode.nodeType === 1 && String(optionNode.tagName).toUpperCase() === 'OPTION');
             if (isRealOption) {
-                const realIndex = Array.prototype.indexOf.call(originalSelect.options, optionNode);
-                if (realIndex >= 0) {
+                const realIndex = optionIndex.get(optionNode);
+                if (realIndex !== undefined) {
                     customOption.dataset.index = String(realIndex);
                     realOptionByDiv.set(customOption, optionNode);
                 }
@@ -1020,6 +1021,33 @@ export function installDropdownBeautify(mode) {
                 const div = createOptionDiv(opt);
                 if (div) optionsContainer.appendChild(div);
             });
+        } else if (isPinEnabled(originalSelect) && originalSelect.id === 'settings_preset_openai'
+            && originalSelect.querySelector('optgroup[data-zero-preset-folder]')) {
+            const excluded = new Set();
+            const appendSection = (label, candidates) => {
+                const rows = candidates.filter(option => !excluded.has(option)).map(createOptionDiv).filter(Boolean);
+                if (!rows.length) return;
+                if (label) {
+                    const title = targetDoc().createElement('div');
+                    title.className = 'gr-group-label';
+                    title.textContent = label;
+                    optionsContainer.appendChild(title);
+                }
+                optionsContainer.append(...rows);
+            };
+            const selected = originalSelect.selectedOptions[0];
+            if (isSortSelectedToTop && selected) {
+                appendSection('当前使用', [selected]);
+                excluded.add(selected);
+            }
+            const pinnedKeys = pinnedKeyList(originalSelect);
+            const pinned = [...originalSelect.options].filter(option => isPinnedOption(originalSelect, pinnedKeys, option));
+            appendSection('已固定', pinned);
+            for (const option of pinned) excluded.add(option);
+            for (const child of originalSelect.children) {
+                if (child.tagName === 'OPTGROUP') appendSection(child.label, [...child.children]);
+                else if (child.tagName === 'OPTION') appendSection(null, [child]);
+            }
         } else if (isPinEnabled(originalSelect)) {
             const pinnedValues = pinnedKeyList(originalSelect);   // 【修复2】固定项身份 = 稳定键
             const selectedOpt = originalSelect.selectedOptions[0];
