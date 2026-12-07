@@ -330,8 +330,12 @@ export function installDropdownBeautify(mode) {
         body.st-tools-dropdown-dark .gr-option:hover { background-color: transparent !important; color: rgba(216, 168, 231, 0.95) !important; }
         body.st-tools-dropdown-dark .gr-option:hover::before { background-color: rgba(216, 168, 231, 0.95); }
         body.st-tools-dropdown-dark .gr-option.selected { background-color: rgba(216, 168, 231, 0.15) !important; color: rgba(216, 168, 231, 0.95) !important; }
-        .gr-option.hidden { display: none; }
+        .gr-option.hidden, .gr-folder-body[hidden] { display: none; }
         .gr-group-label { padding: 10px 12px 4px 12px; font-size: 12px; font-weight: 700; color: #78909c; text-transform: uppercase; letter-spacing: 0.5px; cursor: default; user-select: none; }
+        button.gr-group-fold { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; min-height:34px; box-sizing:border-box; border:0; background:none; text-align:start; cursor:pointer; }
+        button.gr-group-fold:focus-visible { outline:2px solid currentColor; outline-offset:-2px; }
+        .gr-group-fold-icon { width:6px; height:6px; border-inline-end:1px solid currentColor; border-block-end:1px solid currentColor; transform:rotate(45deg); flex:none; margin-inline-end:4px; }
+        .gr-group-fold[aria-expanded="false"] .gr-group-fold-icon { transform:rotate(-45deg); }
         body.st-tools-dropdown-dark .gr-group-label { color: rgba(255, 255, 255, 0.6); }
         .gr-no-results { padding: 32px 20px; text-align: center; color: #9e9e9e; font-size: 14px; }
         body.st-tools-dropdown-dark .gr-no-results { color: rgba(255, 255, 255, 0.5); }
@@ -654,9 +658,21 @@ export function installDropdownBeautify(mode) {
         sortToggleOption.addEventListener('touchend', (e) => { if (!isTouchScrolling) handleSortToggle(e); });
         optionsContainer.appendChild(sortToggleOption);
 
+        const savedFolded = Storage.getSetting("foldedZeroPresetFolders", []);
+        const foldedFolders = new Set(Array.isArray(savedFolded) ? savedFolded : []);
+        const folderSections = [];
+        let searching = false;
+        function applyFolderFold(section) {
+            const folded = !searching && foldedFolders.has(section.id);
+            section.title.setAttribute("aria-expanded", String(!folded));
+            section.body.hidden = folded;
+        }
+
         const performSearch = debounce((originalSearchTerm) => {
             const searchTerm = originalSearchTerm.toLowerCase();
             let hasVisible = false;
+            searching = Boolean(searchTerm);
+            folderSections.forEach(applyFolderFold);
 
             const groups = optionsContainer.querySelectorAll('.gr-group-label');
             groups.forEach(g => g.dataset.hasVisibleChild = 'false');
@@ -672,7 +688,7 @@ export function installDropdownBeautify(mode) {
             });
 
             groups.forEach(group => {
-                group.style.display = (searchTerm && group.dataset.hasVisibleChild === 'false') ? 'none' : 'block';
+                group.style.display = (searchTerm && group.dataset.hasVisibleChild === 'false') ? 'none' : '';
             });
 
             // 动态创建新标签逻辑
@@ -738,6 +754,7 @@ export function installDropdownBeautify(mode) {
         }, 200);
 
         function getPreviousGroupLabel(elem) {
+            if (elem.parentElement?.classList.contains('gr-folder-body')) return elem.parentElement.previousElementSibling;
             let prev = elem.previousElementSibling;
             while (prev) {
                 if (prev.classList.contains('gr-group-label')) return prev;
@@ -1021,12 +1038,39 @@ export function installDropdownBeautify(mode) {
                 const div = createOptionDiv(opt);
                 if (div) optionsContainer.appendChild(div);
             });
-        } else if (isPinEnabled(originalSelect) && originalSelect.id === 'settings_preset_openai'
-            && originalSelect.querySelector('optgroup[data-zero-preset-folder]')) {
+        } else if (originalSelect.querySelector('optgroup[data-zero-preset-folder]')) {
             const excluded = new Set();
-            const appendSection = (label, candidates) => {
+            const appendSection = (label, candidates, folderId) => {
                 const rows = candidates.filter(option => !excluded.has(option)).map(createOptionDiv).filter(Boolean);
                 if (!rows.length) return;
+                if (folderId && folderId !== '@loose') {
+                    const title = targetDoc().createElement('button');
+                    title.type = 'button';
+                    title.className = 'gr-group-label gr-group-fold';
+                    title.textContent = label;
+                    const icon = targetDoc().createElement('span');
+                    icon.className = 'gr-group-fold-icon';
+                    icon.setAttribute('aria-hidden', 'true');
+                    title.append(icon);
+                    const body = targetDoc().createElement('div');
+                    body.className = 'gr-folder-body';
+                    body.id = CONTAINER_ID + '-folder-' + folderSections.length;
+                    title.setAttribute('aria-controls', body.id);
+                    body.append(...rows);
+                    optionsContainer.append(title, body);
+                    const section = { id: folderId, title, body };
+                    folderSections.push(section);
+                    applyFolderFold(section);
+                    title.addEventListener('click', event => {
+                        event.stopPropagation();
+                        if (searching) return;
+                        if (foldedFolders.has(folderId)) foldedFolders.delete(folderId);
+                        else foldedFolders.add(folderId);
+                        Storage.setSetting('foldedZeroPresetFolders', [...foldedFolders]);
+                        applyFolderFold(section);
+                    });
+                    return;
+                }
                 if (label) {
                     const title = targetDoc().createElement('div');
                     title.className = 'gr-group-label';
@@ -1036,16 +1080,17 @@ export function installDropdownBeautify(mode) {
                 optionsContainer.append(...rows);
             };
             const selected = originalSelect.selectedOptions[0];
-            if (isSortSelectedToTop && selected) {
+            const supportsPinning = isPinEnabled(originalSelect);
+            if (supportsPinning && isSortSelectedToTop && selected) {
                 appendSection('当前使用', [selected]);
                 excluded.add(selected);
             }
-            const pinnedKeys = pinnedKeyList(originalSelect);
-            const pinned = [...originalSelect.options].filter(option => isPinnedOption(originalSelect, pinnedKeys, option));
+            const pinnedKeys = supportsPinning ? pinnedKeyList(originalSelect) : [];
+            const pinned = pinnedKeys.length ? [...originalSelect.options].filter(option => isPinnedOption(originalSelect, pinnedKeys, option)) : [];
             appendSection('已固定', pinned);
             for (const option of pinned) excluded.add(option);
             for (const child of originalSelect.children) {
-                if (child.tagName === 'OPTGROUP') appendSection(child.label, [...child.children]);
+                if (child.tagName === 'OPTGROUP') appendSection(child.label, [...child.children], child.getAttribute('data-zero-preset-folder'));
                 else if (child.tagName === 'OPTION') appendSection(null, [child]);
             }
         } else if (isPinEnabled(originalSelect)) {
