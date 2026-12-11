@@ -3,9 +3,9 @@
   "loading_order": 200,
   "requires": [],
   "optional": [],
-  "js": "src/runtime.bundle.js?v=20261211.frontend-0.1.59",
+  "js": "src/runtime.bundle.js?v=20261211.frontend-0.1.60",
   "author": "Atonal / kaelisvespera",
-  "version": "0.1.59",
+  "version": "0.1.60",
   "auto_update": false,
   "hooks": { "disable": "disable", "chatSurface": "registerDetailsCollapse" }
 }

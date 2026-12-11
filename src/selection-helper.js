@@ -1146,10 +1146,10 @@ export function installSelectionHelper() {
     const nativeAbove = 76;
     const nearTop = selection.top - viewport().top < nativeAbove;
     const after = selection.bottom + (nearTop ? 80 : 36);
-    const dock = bottom - height - 8;
+    const lastTop = bottom - height - 8;
     const before = selection.top - nativeAbove - height;
-    const y = after <= dock ? (nearTop ? dock : after) : before;
-    if (y < v.top + 8 || y > dock) { toolbar.hidden = true; return; }
+    const y = after <= lastTop ? after : before;
+    if (y < v.top + 8 || y > lastTop) { toolbar.hidden = true; return; }
     placeToolbar({ x: rect.right + 12, y }, v, toolbar);
   }
   function update() {

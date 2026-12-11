@@ -106,10 +106,10 @@ async function checkReleaseNotes(page) {
     assert.equal(await details.locator(".tool-release-copy").isVisible(), false);
     await details.locator("summary").press("Enter");
     assert.equal(await details.locator(".tool-release-copy").isVisible(), true);
+    assert.match(await details.innerText(), /v0\.1\.60/);
     assert.match(await details.innerText(), /v0\.1\.59/);
-    assert.match(await details.innerText(), /v0\.1\.58/);
     assert.equal(await details.locator('.tool-release-copy section').count(), 2);
-    assert.doesNotMatch(await details.innerText(), /v0\.1\.57/);
+    assert.doesNotMatch(await details.innerText(), /v0\.1\.58/);
     assert.equal(await details.evaluate(el => el.scrollWidth <= el.clientWidth + 2), true);
     assert.equal(await page.evaluate(() => window.notesTest.handleBack()), true);
     assert.equal(await details.locator(".tool-release-copy").isVisible(), false);
@@ -365,13 +365,9 @@ async function checkAndroidSelection(page) {
         row.style.paddingTop = '0px';
         row.querySelector('p').style.marginTop = 0;
     });
-    await page.waitForFunction(() => {
-        const chat = document.querySelector('#chat').getBoundingClientRect();
-        const box = document.querySelector('#qjs-selection-toolbar').getBoundingClientRect();
-        return Math.abs(box.bottom - (chat.bottom - 8)) <= 2;
-    });
-    const docked = await sample(page);
-    assert.ok(docked.toolbar[1] >= docked.selection[3] + 80, 'top selection reserves the possible flipped native menu');
+    const nearTop = await sample(page);
+    const gap = nearTop.toolbar[1] - nearTop.selection[3];
+    assert.ok(gap >= 79 && gap <= 81, 'top selection stays near the word, just below the possible flipped native menu');
     await page.evaluate(() => {
         const row = document.querySelector('.mes');
         row.style.paddingTop = '680px';
