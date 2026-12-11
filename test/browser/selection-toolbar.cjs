@@ -106,10 +106,10 @@ async function checkReleaseNotes(page) {
     assert.equal(await details.locator(".tool-release-copy").isVisible(), false);
     await details.locator("summary").press("Enter");
     assert.equal(await details.locator(".tool-release-copy").isVisible(), true);
-    assert.match(await details.innerText(), /v0\.1\.53/);
-    assert.match(await details.innerText(), /v0\.1\.52/);
+    assert.match(await details.innerText(), /v0\.1\.58/);
+    assert.match(await details.innerText(), /v0\.1\.57/);
     assert.equal(await details.locator('.tool-release-copy section').count(), 2);
-    assert.doesNotMatch(await details.innerText(), /v0\.1\.51/);
+    assert.doesNotMatch(await details.innerText(), /v0\.1\.56/);
     assert.equal(await details.evaluate(el => el.scrollWidth <= el.clientWidth + 2), true);
     assert.equal(await page.evaluate(() => window.notesTest.handleBack()), true);
     assert.equal(await details.locator(".tool-release-copy").isVisible(), false);
@@ -298,6 +298,38 @@ async function checkGenerationLifecycle(page) {
     await toolbar.waitFor({state: 'visible'});
 }
 
+
+async function checkFrameToolbar(page) {
+    await page.evaluate(() => window.cleanup.openSettings());
+    const dialog = page.locator('#qjs-selection-panel-dialog');
+    assert.equal(await dialog.evaluate(el => getComputedStyle(el).backdropFilter), 'none');
+    await page.locator('#qjs-selection-enable-mask').evaluate(el => { if (!el.checked) el.click(); });
+    await page.locator('#qjs-selection-panel-close').click();
+    await page.evaluate(async () => {
+        const frame = document.createElement('iframe');
+        frame.id = 'selection-reader';
+        frame.style.cssText = 'display:block;width:100%;height:320px;border:0';
+        const load = new Promise(resolve => frame.addEventListener('load', resolve, {once:true}));
+        frame.srcdoc = '<p style="margin-top:120px">alpha reader</p>';
+        document.querySelector('.mes_text').append(frame);
+        await load;
+        frame.scrollIntoView({block:'center'});
+        const text = frame.contentDocument.querySelector('p').firstChild;
+        frame.contentDocument.getSelection().setBaseAndExtent(text, 0, text, 5);
+    });
+    const toolbar = page.locator('#qjs-selection-toolbar');
+    await toolbar.waitFor({state:'visible'});
+    assert.equal(await page.locator('#qjs-selection-toolbar button:visible').count(), 1);
+    const geometry = await page.evaluate(() => {
+        const f = document.getElementById('selection-reader'), fo = f.getBoundingClientRect();
+        const selection = f.contentDocument.getSelection().getRangeAt(0).getBoundingClientRect();
+        const button = document.getElementById('qjs-selection-toolbar').getBoundingClientRect();
+        return {insideFrame: button.top > fo.top && button.bottom < fo.bottom,
+            gap: Math.max(button.top - fo.top - selection.bottom, fo.top + selection.top - button.bottom)};
+    });
+    assert.ok(geometry.insideFrame && geometry.gap >= 0 && geometry.gap < 70, JSON.stringify(geometry));
+}
+
 async function run() {
     const browser = await chromium.launch({headless: true, executablePath: process.env.CHROMIUM_PATH});
     try {
@@ -474,6 +506,7 @@ async function run() {
         await checkActionSettings(page);
         await checkGenerationLifecycle(page);
         await checkFoldedSave(page);
+        await checkFrameToolbar(page);
         assert.deepEqual(errors, []);
         await page.evaluate(() => window.cleanup());
     } finally { await browser.close(); }

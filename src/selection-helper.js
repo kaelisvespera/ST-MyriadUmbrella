@@ -320,6 +320,10 @@ export function installSelectionHelper() {
       backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);
       box-shadow:0 8px 24px #0002,inset 0 1px 0 color-mix(in srgb,var(--qjs-selection-text) 8%,transparent);
     }
+    #qjs-selection-panel:not(.qjs-selection-picker) #qjs-selection-panel-dialog{
+      background:#252525;background:rgb(from var(--SmartThemeBlurTintColor,#252525) r g b / 1);
+      backdrop-filter:none;-webkit-backdrop-filter:none;
+    }
     #qjs-selection-panel.qjs-selection-picker #qjs-selection-panel-dialog{
       background:#252525d6;background:rgb(from var(--SmartThemeBlurTintColor,#252525) r g b / .84);
     }
@@ -1054,8 +1058,13 @@ export function installSelectionHelper() {
   function placeToolbar(preferred, v, element, selectedRects = [], alternateY = null) {
     const bounds = element.getBoundingClientRect(), width = bounds.width, height = bounds.height;
     const origin = clampPoint(preferred.x, preferred.y, width, height, v);
-    const obstacles = new Map(), seen = new Set(), queue = [origin];
-    if (alternateY !== null) queue.push(clampPoint(origin.x, alternateY, width, height, v));
+    const obstacles = new Map(), queued = new Set(), queue = [];
+    const enqueue = point => {
+      const key = `${point.x},${point.y}`;
+      if (!queued.has(key)) { queued.add(key); queue.push(point); }
+    };
+    enqueue(origin);
+    if (alternateY !== null) enqueue(clampPoint(origin.x, alternateY, width, height, v));
     const inspected = new Set();
     selectedRects.forEach((rect, index) => obstacles.set(index, rect));
     const dock = doc.getElementById('st-tools-dock')?.shadowRoot;
@@ -1070,9 +1079,7 @@ export function installSelectionHelper() {
     // A wallpaper or the transparent parent of a floating button is not a control.
     for (let attempts = 0; queue.length && attempts < 48; attempts++) {
       queue.sort((a, b) => Math.hypot(a.x - origin.x, a.y - origin.y) - Math.hypot(b.x - origin.x, b.y - origin.y));
-      const point = queue.shift(), key = `${point.x},${point.y}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const point = queue.shift();
       for (const dx of [1, width / 2, width - 1]) for (const dy of [1, height / 2, height - 1]) {
         const hit = doc.elementsFromPoint(point.x + dx, point.y + dy)
           .find(el => !el.closest('#qjs-selection-toolbar,#qjs-selection-confirm,#qjs-selection-notice,#qjs-selection-panel'));
@@ -1080,6 +1087,8 @@ export function installSelectionHelper() {
         inspected.add(hit);
         const control = hit.closest('button,a[href],input,select,textarea,summary,iframe,[role="button"],.interactable')
           || (host.getComputedStyle(hit).cursor === 'pointer' ? hit : null);
+        // The selected iframe is the reading surface, not a floating control.
+        if (control?.matches('iframe') && picked?.frame && picked.area.contains(control)) continue;
         if (control && !control.contains(picked?.area) && !obstacles.has(control)) {
           obstacles.set(control, control.getBoundingClientRect());
         }
@@ -1095,7 +1104,7 @@ export function installSelectionHelper() {
         if (element !== toolbar) offsets.push({ x: point.x, y: r.top - height - 8 }, { x: point.x, y: r.bottom + 8 });
         for (const p of offsets) {
           const candidate = clampPoint(p.x, p.y, width, height, v);
-          if (!seen.has(`${candidate.x},${candidate.y}`)) queue.push(candidate);
+          enqueue(candidate);
         }
       }
     }
