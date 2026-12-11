@@ -106,10 +106,10 @@ async function checkReleaseNotes(page) {
     assert.equal(await details.locator(".tool-release-copy").isVisible(), false);
     await details.locator("summary").press("Enter");
     assert.equal(await details.locator(".tool-release-copy").isVisible(), true);
+    assert.match(await details.innerText(), /v0\.1\.59/);
     assert.match(await details.innerText(), /v0\.1\.58/);
-    assert.match(await details.innerText(), /v0\.1\.57/);
     assert.equal(await details.locator('.tool-release-copy section').count(), 2);
-    assert.doesNotMatch(await details.innerText(), /v0\.1\.56/);
+    assert.doesNotMatch(await details.innerText(), /v0\.1\.57/);
     assert.equal(await details.evaluate(el => el.scrollWidth <= el.clientWidth + 2), true);
     assert.equal(await page.evaluate(() => window.notesTest.handleBack()), true);
     assert.equal(await details.locator(".tool-release-copy").isVisible(), false);
@@ -330,6 +330,61 @@ async function checkFrameToolbar(page) {
     assert.ok(geometry.insideFrame && geometry.gap >= 0 && geometry.gap < 70, JSON.stringify(geometry));
 }
 
+async function checkAndroidSelection(page) {
+    await page.evaluate(async () => {
+        window.cleanup();
+        window.__TAURITAVERN_HOST__ = {kind: 'mobile'};
+        Object.defineProperty(navigator, 'userAgent', {configurable: true, value: 'Mozilla/5.0 (Linux; Android 15)'});
+        const chat = document.querySelector('#chat');
+        chat.innerHTML = '<div class="mes" mesid="0"><div class="mes_text"><p>one two three four five</p></div></div>';
+        chat.style.cssText = '';
+        chat.scrollTop = 0;
+        const ctx = window.SillyTavern.getContext();
+        delete ctx.extensionSettings.st_tavern_tools.selectionHelperOptions;
+        const {installSelectionHelper} = await import('/src/selection-helper.js');
+        window.cleanup = installSelectionHelper();
+        window.touchSelection = type => document.querySelector('.mes_text p').dispatchEvent(new PointerEvent(type, {
+            bubbles: true, pointerType: 'touch', isPrimary: true, pointerId: 7, cancelable: true,
+        }));
+    });
+    const toolbar = page.locator('#qjs-selection-toolbar');
+    await page.evaluate(() => window.touchSelection('pointerdown'));
+    await page.evaluate(selectWord, 'two');
+    await page.waitForTimeout(220);
+    assert.equal(await toolbar.isVisible(), false, 'keep out of the way while a finger is still down');
+    await page.evaluate(() => window.touchSelection('pointerup'));
+    await toolbar.waitFor();
+    const center = await sample(page);
+    assert.ok(center.toolbar[1] >= center.selection[3] + 35, 'reserve space below native handles');
+    assert.equal(await page.evaluate(() => String(getSelection())), 'two');
+    await page.evaluate(selectWord, 'three');
+    assert.equal(await toolbar.isVisible(), false, 'native handle movement also hides the bar without pointer events');
+    await toolbar.waitFor();
+    await page.evaluate(() => {
+        const row = document.querySelector('.mes');
+        row.style.paddingTop = '0px';
+        row.querySelector('p').style.marginTop = 0;
+    });
+    await page.waitForFunction(() => {
+        const chat = document.querySelector('#chat').getBoundingClientRect();
+        const box = document.querySelector('#qjs-selection-toolbar').getBoundingClientRect();
+        return Math.abs(box.bottom - (chat.bottom - 8)) <= 2;
+    });
+    const docked = await sample(page);
+    assert.ok(docked.toolbar[1] >= docked.selection[3] + 80, 'top selection reserves the possible flipped native menu');
+    await page.evaluate(() => {
+        const row = document.querySelector('.mes');
+        row.style.paddingTop = '680px';
+        window.touchSelection('pointerdown');
+        window.touchSelection('pointercancel');
+    });
+    await toolbar.waitFor();
+    const nearBottom = await sample(page);
+    assert.ok(nearBottom.toolbar[3] <= nearBottom.selection[1] - 75, 'short space below uses the far side of the native menu');
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await toolbar.waitFor({state: 'hidden'});
+}
+
 async function run() {
     const browser = await chromium.launch({headless: true, executablePath: process.env.CHROMIUM_PATH});
     try {
@@ -507,6 +562,7 @@ async function run() {
         await checkGenerationLifecycle(page);
         await checkFoldedSave(page);
         await checkFrameToolbar(page);
+        await checkAndroidSelection(page);
         assert.deepEqual(errors, []);
         await page.evaluate(() => window.cleanup());
     } finally { await browser.close(); }

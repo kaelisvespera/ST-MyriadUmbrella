@@ -140,6 +140,8 @@ import { afterEditViewport, detailsState, findFloorAnchor, floorAnchor, manualSc
 export function installSelectionHelper() {
   const host = window, doc = document;
   const context = getHost;
+  const ttAndroid = !!host.__TAURITAVERN_HOST__ && /Android/i.test(host.navigator.userAgent);
+  let touchId = null, selectionSettle = 0;
   let picked = null, pending = null, busy = false, frame = 0, disposed = false;
   let inlineEdit = null;
   let endpointMemory = null, endpointScrollAt = -Infinity;
@@ -162,7 +164,11 @@ export function installSelectionHelper() {
       return;
     }
     const chat = doc.getElementById('chat');
-    if (!stopFrames && chat) stopFrames = observeMaskFrames(chat, next => { framePick = next; schedule(); }, schedule);
+    if (!stopFrames && chat) stopFrames = observeMaskFrames(chat, next => {
+      framePick = next;
+      if (ttAndroid && next) settleTouchSelection();
+      schedule();
+    }, schedule);
   }
   function currentFramePick() {
     if (!config.maskEnabled || !framePick?.frame.isConnected || framePick.frame.contentDocument !== framePick.doc) return null;
@@ -1120,6 +1126,32 @@ export function installSelectionHelper() {
       toolbar.style.setProperty('--qjs-selection-top', `${top}px`);
     }
   }
+  function settleTouchSelection() {
+    toolbar.hidden = true;
+    host.clearTimeout(selectionSettle);
+    // Android may consume pointer events while dragging native selection handles.
+    selectionSettle = host.setTimeout(() => { selectionSettle = 0; schedule(); }, 160);
+  }
+  function getFrameSelectionBounds(pick, anchor) {
+    let {top, bottom} = anchor;
+    for (const rect of pick.getClientRects()) {
+      top = Math.min(top, rect.top); bottom = Math.max(bottom, rect.bottom);
+    }
+    return {top, bottom};
+  }
+  function placeAndroidToolbar(rect, selection, v, height) {
+    const bottom = v.top + v.height;
+    // The OS menu is not in the DOM. Reserve room below the handles and,
+    // near the top of the screen, for a menu that Android may flip below.
+    const nativeAbove = 76;
+    const nearTop = selection.top - viewport().top < nativeAbove;
+    const after = selection.bottom + (nearTop ? 80 : 36);
+    const dock = bottom - height - 8;
+    const before = selection.top - nativeAbove - height;
+    const y = after <= dock ? (nearTop ? dock : after) : before;
+    if (y < v.top + 8 || y > dock) { toolbar.hidden = true; return; }
+    placeToolbar({ x: rect.right + 12, y }, v, toolbar);
+  }
   function update() {
     frame = 0; if (disposed) return;
     try {
@@ -1137,10 +1169,10 @@ export function installSelectionHelper() {
       mask.hidden = !config.maskEnabled;
       clearMasks.hidden = !config.maskEnabled || !masks.size;
       if (!picked) endpointMemory = null;
-      toolbar.hidden = !picked;
+      toolbar.hidden = !picked || (ttAndroid && (touchId !== null || !!selectionSettle));
       if (toolbar.hidden) watchPlacement(null, null);
       else watchPlacement(picked.area, toolbar);
-      if (picked) {
+      if (!toolbar.hidden) {
         let backwards = false, rect;
         if (fromFrame) rect = fromFrame.getAnchorRect();
         else {
@@ -1158,6 +1190,11 @@ export function installSelectionHelper() {
             rect.right < v.left || rect.left > v.left + v.width) toolbar.hidden = true;
         else {
           const height = toolbar.getBoundingClientRect().height;
+          if (ttAndroid) {
+            const selection = fromFrame ? getFrameSelectionBounds(fromFrame, rect) : picked.range.getBoundingClientRect();
+            placeAndroidToolbar(rect, selection, v, height);
+            return;
+          }
           const below = rect.bottom + 22, above = rect.top - height - 16;
           const belowFits = below + height + 8 <= bottom, aboveFits = above >= v.top + 8;
           const useAbove = aboveFits && (backwards || !belowFits);
@@ -1299,8 +1336,30 @@ export function installSelectionHelper() {
   }
   listen(accept, 'click', commitDelete);
   listen(doc, 'selectionchange', () => {
-    if (actionsEnabled()) { protectEndpoints(); schedule(); }
+    if (!actionsEnabled()) return;
+    protectEndpoints();
+    const selection = ttAndroid ? doc.getSelection() : null;
+    if (selection && !selection.isCollapsed && areaOf(selection.anchorNode)) settleTouchSelection();
+    schedule();
   });
+  if (ttAndroid) {
+    const passiveCapture = { capture: true, passive: true };
+    listen(doc, 'pointerdown', e => {
+      if (e.pointerType !== 'touch' || !e.isPrimary || !e.target.closest?.('#chat')) return;
+      touchId = e.pointerId;
+      toolbar.hidden = true;
+    }, passiveCapture);
+    for (const name of ['pointerup', 'pointercancel']) listen(host, name, e => {
+      if (touchId !== e.pointerId) return;
+      touchId = null;
+      if (picked) settleTouchSelection();
+      else schedule();
+    }, passiveCapture);
+    listen(host, 'blur', () => {
+      touchId = null;
+      schedule();
+    });
+  }
   function scheduleVisibleUi() {
     if (picked || inlineEdit || pending || panelMode || !notice.hidden) schedule();
   }
@@ -1345,7 +1404,7 @@ export function installSelectionHelper() {
     off.forEach(fn => { try { fn(); } catch {} }); nodes.forEach(el => el.remove());
     selectionLayout.disconnect();
     selectionContent.disconnect();
-    host.cancelAnimationFrame(frame); host.clearTimeout(noticeTimer);
+    host.cancelAnimationFrame(frame); host.clearTimeout(noticeTimer); host.clearTimeout(selectionSettle);
   }
   cleanup.openSettings = () => {
     if (busy) return;
