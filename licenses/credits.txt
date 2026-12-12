@@ -1,0 +1,15 @@
+千机伞 · Myriad Umbrella
+Atonal / kaelisvespera
+原作 https://github.com/atonal519/ST-MyriadUmbrella
+
+本修改版仅供学习、交流和个人使用。请保留原作者署名和各组件的授权声明。
+选中文字助手为 M61 原作，经授权移植。https://github.com/m61-oss/tavern-selection-helper
+类名复制器为飞鸟原作，经授权集成。原作者声明适用于修改版，限学习、交流和个人使用，使用后果由使用者承担，禁止商业化，二改须保留作者、声明和来源，公开再分发须经原作者明确许可。
+https://github.com/milidraco2-sketch/class-copier#授权与声明
+全局搜索与替换根据获授权的同名脚本移植。字数统计原作黎吧啦。聊天时间格式原作奥西群岸 @kutey_。
+首页聊天按角色分组原作 @kx，修改 @AI。世界书自动回写原作日尧，首发尾巴镇，仅 TT。
+下拉选项框美化经授权适配 https://github.com/uhhhh15/select
+柏宝箱的预设分组与整楼编辑经授权接入 https://github.com/baibai-git/ST-BaiBai-Tools
+手势与编辑参考绾绾原作、Sommer 二改的「手机三击pc双击编辑 v1.1」。收纳参考 zmer-toast-theme-loader。同步监控参考 wominIII/Sync-Monitor，完整 MIT 许可见 sync-monitor.txt。
+预设依赖 Vue、vue-draggable-next 和 Sortable 的署名和许可见随包提供的预设依赖声明。
+月份字体 Caveat Brush Regular，Copyright 2015 Google Inc.，子集来源 https://fonts.google.com/specimen/Caveat+Brush ，许可见 assets/month-titles/OFL.txt。
