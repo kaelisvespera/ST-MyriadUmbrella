@@ -20,3 +20,4 @@ https://github.com/milidraco2-sketch/class-copier#授权与声明
 红鸟工具箱 · RedBird https://github.com/RebBirdTD/SillyTavern-RedBird-Tools
 柏宝砚 · 柏柏 https://github.com/baibai-git/ST-BaiBai-Inkwell
 柏宝箱 · 柏柏 https://github.com/baibai-git/ST-BaiBai-Tools
+键盘同色适配自用户提供的「TT 键盘露底壁纸同色 v1.1」酒馆助手脚本。
