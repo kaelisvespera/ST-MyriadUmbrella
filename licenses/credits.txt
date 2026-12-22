@@ -14,4 +14,9 @@ https://github.com/milidraco2-sketch/class-copier#授权与声明
 柏宝箱的预设分组与整楼编辑经授权接入 https://github.com/baibai-git/ST-BaiBai-Tools
 手势与编辑参考绾绾原作、Sommer 二改的「手机三击pc双击编辑 v1.1」。收纳参考 zmer-toast-theme-loader。同步监控参考 wominIII/Sync-Monitor，完整 MIT 许可见 sync-monitor.txt。
 预设依赖 Vue、vue-draggable-next 和 Sortable 的署名和许可见随包提供的预设依赖声明。
-月份字体 Caveat Brush Regular，Copyright 2015 Google Inc.，子集来源 https://fonts.google.com/specimen/Caveat+Brush ，许可见 assets/month-titles/OFL.txt。
+月份字体 Caveat Brush Regular，Copyright 2015 Google Inc.，子集来源 https://fonts.google.com/specimen/Caveat+Brush ，许可见 licenses/OFL.txt（本版本已移除月份字体）。
+
+0.1.72 界面与交互参考（经授权，千机伞独立实现）
+红鸟工具箱 · RedBird https://github.com/RebBirdTD/SillyTavern-RedBird-Tools
+柏宝砚 · 柏柏 https://github.com/baibai-git/ST-BaiBai-Inkwell
+柏宝箱 · 柏柏 https://github.com/baibai-git/ST-BaiBai-Tools
