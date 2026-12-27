@@ -16,6 +16,7 @@ https://github.com/milidraco2-sketch/class-copier#授权与声明
 预设依赖 Vue、vue-draggable-next 和 Sortable 的署名和许可见随包提供的预设依赖声明。
 月份字体 Caveat Brush Regular，Copyright 2015 Google Inc.，子集来源 https://fonts.google.com/specimen/Caveat+Brush ，许可见 licenses/OFL.txt（本版本已移除月份字体）。
 
+选字增强参考 M61 选中文字助手 v1.5.2（74f7e2a），沿用原作移植授权，保留首尾选取、空白还原与差异核对的署名。
 0.1.72 界面与交互参考（经授权，千机伞独立实现）
 红鸟工具箱 · RedBird https://github.com/RebBirdTD/SillyTavern-RedBird-Tools
 柏宝砚 · 柏柏 https://github.com/baibai-git/ST-BaiBai-Inkwell
