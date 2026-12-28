@@ -3,9 +3,9 @@
     "loading_order": 200,
     "requires": [],
     "optional": [],
-    "js": "src/runtime.bundle.js?v=20261228.frontend-0.1.90",
+    "js": "src/runtime.bundle.js?v=20261228.frontend-0.1.91",
     "author": "Atonal / kaelisvespera",
-    "version": "0.1.90",
+    "version": "0.1.91",
     "auto_update": false,
     "hooks": {
         "disable": "disable",
